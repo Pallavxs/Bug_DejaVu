@@ -1,0 +1,679 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Bug Time Machine (BTM) - Production-Hardened Serverless Foundation
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Target deployment environment
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 90]
+    Description: CloudWatch Logs retention in days (cost control)
+  CorsAllowOrigin:
+    Type: String
+    Default: '*'
+    Description: Allowed CORS origin (set to exact dashboard origin in prod)
+  RequireUserAuth:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enforce Cognito JWT and project-level ownership checks
+
+Conditions:
+  IsProd: !Equals [!Ref EnvironmentName, prod]
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Architectures:
+      - arm64
+    Timeout: 15
+    MemorySize: 256
+    Environment:
+      Variables:
+        NODE_ENV: !If [IsProd, production, !Ref EnvironmentName]
+        SERVICE_NAME: btm-backend
+        LOG_LEVEL: info
+        OLLAMA_ENABLED: 'false'
+        USE_LOCAL_MEMORY_FALLBACK: 'false'
+        REQUIRE_USER_AUTH: !Ref RequireUserAuth
+        CORS_ALLOW_ORIGIN: !Ref CorsAllowOrigin
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Cognito User Pool (OIDC / JWT Authentication for Dashboard Users)
+  # ---------------------------------------------------------------------------
+  BtmUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub btm-users-${EnvironmentName}
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+
+  BtmUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub btm-dashboard-${EnvironmentName}
+      UserPoolId: !Ref BtmUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # ---------------------------------------------------------------------------
+  # API Gateway (HTTP API with Rate Limiting & Cognito JWT Authorizer)
+  # ---------------------------------------------------------------------------
+  BtmHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowOrigin
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - X-Agent-Key
+          - X-Worker-Key
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${BtmUserPool}
+              audience:
+                - !Ref BtmUserPoolClient
+
+  # ---------------------------------------------------------------------------
+  # Secrets Manager (Separate Agent & AI Worker Credentials)
+  # ---------------------------------------------------------------------------
+  AgentApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub btm/agent-api-key-${EnvironmentName}
+      Description: API key for Bug Time Machine log collector agents
+      GenerateSecretString:
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  WorkerApiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub btm/worker-api-key-${EnvironmentName}
+      Description: Internal API key for Bug Time Machine AI worker
+      GenerateSecretString:
+        PasswordLength: 40
+        ExcludePunctuation: true
+
+  # ---------------------------------------------------------------------------
+  # SQS Queues & Dead-Letter Queues (VisibilityTimeout >= 6x Lambda Timeout)
+  # ---------------------------------------------------------------------------
+  LogIngestionDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub btm-log-ingestion-dlq-${EnvironmentName}
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  LogIngestionQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub btm-log-ingestion-${EnvironmentName}
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt LogIngestionDLQ.Arn
+        maxReceiveCount: 3
+
+  IncidentAnalysisDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub btm-incident-analysis-dlq-${EnvironmentName}
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  IncidentAnalysisQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub btm-incident-analysis-${EnvironmentName}
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IncidentAnalysisDLQ.Arn
+        maxReceiveCount: 3
+
+  # ---------------------------------------------------------------------------
+  # DynamoDB Tables (Encrypted at Rest + TTL for Cost Control)
+  # ---------------------------------------------------------------------------
+  ProjectsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-projects-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: projectId
+          AttributeType: S
+        - AttributeName: entityType
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: projectId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: ByEntityType
+          KeySchema:
+            - AttributeName: entityType
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  LogsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-logs-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: projectId
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: serviceKey
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+        - AttributeName: incidentId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: projectId
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: ByServiceTimestamp
+          KeySchema:
+            - AttributeName: serviceKey
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ByIncidentTimestamp
+          KeySchema:
+            - AttributeName: incidentId
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  ProcessedEventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-processed-events-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: eventId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: eventId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  IncidentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-incidents-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      AttributeDefinitions:
+        - AttributeName: projectId
+          AttributeType: S
+        - AttributeName: incidentId
+          AttributeType: S
+        - AttributeName: fingerprintKey
+          AttributeType: S
+        - AttributeName: updatedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: projectId
+          KeyType: HASH
+        - AttributeName: incidentId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: ByFingerprint
+          KeySchema:
+            - AttributeName: fingerprintKey
+              KeyType: HASH
+            - AttributeName: updatedAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ByIncidentId
+          KeySchema:
+            - AttributeName: incidentId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  AgentHeartbeatsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-heartbeats-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: projectId
+          AttributeType: S
+        - AttributeName: agentId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: projectId
+          KeyType: HASH
+        - AttributeName: agentId
+          KeyType: RANGE
+
+  AnalysisResultsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub btm-analysis-results-${EnvironmentName}
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: incidentId
+          AttributeType: S
+        - AttributeName: analysisId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: incidentId
+          KeyType: HASH
+        - AttributeName: analysisId
+          KeyType: RANGE
+
+  # ---------------------------------------------------------------------------
+  # S3 Evidence Storage (Encrypted, Public Access Blocked, 90-Day Lifecycle)
+  # ---------------------------------------------------------------------------
+  EvidenceBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub btm-evidence-${EnvironmentName}-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldEvidenceBundles
+            Status: Enabled
+            ExpirationInDays: 90
+
+  # ---------------------------------------------------------------------------
+  # Lambda Functions (Least-Privilege IAM Policies + Staged CodeUri)
+  # ---------------------------------------------------------------------------
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/healthHandler.handler
+      Environment:
+        Variables:
+          SQS_LOG_QUEUE_URL: !Ref LogIngestionQueue
+          DYNAMO_HEARTBEATS_TABLE: !Ref AgentHeartbeatsTable
+          S3_EVIDENCE_BUCKET: !Ref EvidenceBucket
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/health
+            Method: GET
+
+  IngestLogsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/ingestLogsHandler.handler
+      Environment:
+        Variables:
+          SQS_LOG_QUEUE_URL: !Ref LogIngestionQueue
+          AGENT_API_KEY_SECRET_ARN: !Ref AgentApiKeySecret
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt LogIngestionQueue.QueueName
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref AgentApiKeySecret
+      Events:
+        PostIngestLogs:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/ingest/logs
+            Method: POST
+
+  IngestHeartbeatFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/ingestHeartbeatHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_HEARTBEATS_TABLE: !Ref AgentHeartbeatsTable
+          AGENT_API_KEY_SECRET_ARN: !Ref AgentApiKeySecret
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AgentHeartbeatsTable
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref AgentApiKeySecret
+      Events:
+        PostIngestHeartbeat:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/ingest/heartbeat
+            Method: POST
+
+  LogProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/sqsLogProcessorHandler.handler
+      Timeout: 30
+      MemorySize: 512
+      Environment:
+        Variables:
+          DYNAMO_LOGS_TABLE: !Ref LogsTable
+          DYNAMO_PROCESSED_EVENTS_TABLE: !Ref ProcessedEventsTable
+          DYNAMO_INCIDENTS_TABLE: !Ref IncidentsTable
+          S3_EVIDENCE_BUCKET: !Ref EvidenceBucket
+          SQS_AI_QUEUE_URL: !Ref IncidentAnalysisQueue
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref LogsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProcessedEventsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref IncidentsTable
+        - S3CrudPolicy:
+            BucketName: !Ref EvidenceBucket
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt IncidentAnalysisQueue.QueueName
+      Events:
+        LogQueueTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt LogIngestionQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  ProjectsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/projectsHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_PROJECTS_TABLE: !Ref ProjectsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ProjectsTable
+      Events:
+        ListProjects:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/projects
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        CreateProject:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/projects
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  QueryLogsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/queryLogsHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_LOGS_TABLE: !Ref LogsTable
+          DYNAMO_PROJECTS_TABLE: !Ref ProjectsTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref LogsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProjectsTable
+      Events:
+        GetProjectLogs:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/projects/{projectId}/logs
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  QueryIncidentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/queryIncidentsHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_INCIDENTS_TABLE: !Ref IncidentsTable
+          DYNAMO_PROJECTS_TABLE: !Ref ProjectsTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref IncidentsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProjectsTable
+      Events:
+        GetProjectIncidents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/projects/{projectId}/incidents
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        GetIncidentById:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/incidents/{incidentId}
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  QueryAgentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/queryAgentsHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_HEARTBEATS_TABLE: !Ref AgentHeartbeatsTable
+          DYNAMO_PROJECTS_TABLE: !Ref ProjectsTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AgentHeartbeatsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProjectsTable
+      Events:
+        GetProjectAgents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/projects/{projectId}/agents
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AnalysisResultsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/analysisResultsHandler.handler
+      Environment:
+        Variables:
+          DYNAMO_PROJECTS_TABLE: !Ref ProjectsTable
+          DYNAMO_INCIDENTS_TABLE: !Ref IncidentsTable
+          DYNAMO_ANALYSIS_RESULTS_TABLE: !Ref AnalysisResultsTable
+          WORKER_API_KEY_SECRET_ARN: !Ref WorkerApiKeySecret
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProjectsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AnalysisResultsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref IncidentsTable
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref WorkerApiKeySecret
+      Events:
+        PostAnalysisResults:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/internal/incidents/{incidentId}/analysis-results
+            Method: POST
+        GetAnalysisResults:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BtmHttpApi
+            Path: /v1/incidents/{incidentId}/analysis-results
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  # ---------------------------------------------------------------------------
+  # CloudWatch Log Groups (Retention Enforced) & DLQ Alarms
+  # ---------------------------------------------------------------------------
+  LogProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${LogProcessorFunction}
+      RetentionInDays: !Ref LogRetentionDays
+
+  IngestLogsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${IngestLogsFunction}
+      RetentionInDays: !Ref LogRetentionDays
+
+  LogIngestionDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub btm-log-ingestion-dlq-not-empty-${EnvironmentName}
+      AlarmDescription: Triggers when failed log batches land in LogIngestionDLQ
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt LogIngestionDLQ.QueueName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+  IncidentAnalysisDLQAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub btm-incident-analysis-dlq-not-empty-${EnvironmentName}
+      AlarmDescription: Triggers when failed AI jobs land in IncidentAnalysisDLQ
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IncidentAnalysisDLQ.QueueName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API Gateway endpoint URL
+    Value: !Sub https://${BtmHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID for dashboard authentication
+    Value: !Ref BtmUserPool
+  CognitoUserPoolClientId:
+    Description: Cognito App Client ID
+    Value: !Ref BtmUserPoolClient
+  AgentApiKeySecretArn:
+    Description: Secrets Manager ARN for agent API key
+    Value: !Ref AgentApiKeySecret
+  WorkerApiKeySecretArn:
+    Description: Secrets Manager ARN for internal AI worker API key
+    Value: !Ref WorkerApiKeySecret
+  LogIngestionQueueUrl:
+    Description: SQS Queue URL for raw log ingestion
+    Value: !Ref LogIngestionQueue
+  IncidentAnalysisQueueUrl:
+    Description: SQS Queue URL for AI incident analysis jobs
+    Value: !Ref IncidentAnalysisQueue
+  EvidenceBucketName:
+    Description: S3 Bucket for incident evidence bundles
+    Value: !Ref EvidenceBucket

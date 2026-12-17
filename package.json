@@ -1,0 +1,36 @@
+{
+  "name": "bug-time-machine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bug Time Machine (BTM) - AI-powered real-time log monitoring and incident investigation platform",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "backend",
+    "agent",
+    "ai-worker",
+    "client"
+  ],
+  "scripts": {
+    "dev:client": "npm --workspace=client run dev",
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:agent": "npm --workspace=agent run dev",
+    "dev:ai-worker": "npm --workspace=ai-worker run dev",
+    "build:client": "npm --workspace=client run build",
+    "stage:lambda": "node scripts/stage-lambda.mjs",
+    "test": "npm --workspace=shared test && npm --workspace=backend test && npm --workspace=agent test && npm --workspace=ai-worker test && npm --workspace=client test",
+    "test:shared": "npm --workspace=shared test",
+    "test:backend": "npm --workspace=backend test",
+    "test:agent": "npm --workspace=agent test",
+    "test:ai-worker": "npm --workspace=ai-worker test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4.71.1"
+  },
+  "devDependencies": {
+    "rollup": "npm:@rollup/wasm-node@^4.71.1"
+  }
+}

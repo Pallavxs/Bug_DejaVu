@@ -1,0 +1,232 @@
+import { useCallback, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
+import { Card } from '../../components/Card.jsx';
+import { StatusBadge } from '../../components/StatusBadge.jsx';
+import { StateBanner } from '../../components/StateBanner.jsx';
+import { loadProjectIncidents } from '../incidents/incidentsSlice.js';
+import { loadProjectLogs } from '../logs/logsSlice.js';
+import { loadProjectAgents } from '../agents/agentsSlice.js';
+import { usePolling } from '../../hooks/usePolling.js';
+import { formatRelativeTime, formatTimestamp, isStale } from '../../utils/formatters.js';
+
+function MetricCard({ label, value, hint }) {
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-white p-4">
+      <div className="text-xs font-medium text-zinc-500">{label}</div>
+      <div className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-900">{value}</div>
+      {hint && <div className="mt-1 text-[11px] text-zinc-500">{hint}</div>}
+    </div>
+  );
+}
+
+export function OverviewPage() {
+  const dispatch = useDispatch();
+  const { items: projects, selectedProjectId } = useSelector((state) => state.projects);
+  const { items: incidents, status: incStatus, error: incError, lastFetchedAt } = useSelector(
+    (state) => state.incidents
+  );
+  const { items: logs, nextToken } = useSelector((state) => state.logs);
+  const { items: agents } = useSelector((state) => state.agents);
+  const health = useSelector((state) => state.health);
+
+  const refreshAll = useCallback(async () => {
+    if (!selectedProjectId) return;
+    await Promise.all([
+      dispatch(loadProjectIncidents({ projectId: selectedProjectId, params: { limit: 50 } })),
+      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 50 } })),
+      dispatch(loadProjectAgents(selectedProjectId))
+    ]);
+  }, [dispatch, selectedProjectId]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  usePolling(refreshAll, 5000, Boolean(selectedProjectId));
+
+  const activeIncidents = incidents.filter((i) => i.status !== 'resolved');
+  const criticalIncidents = incidents.filter(
+    (i) => i.severity === 'fatal' || i.severity === 'error'
+  );
+  const healthyAgents = agents.filter(
+    (a) => a.status === 'healthy' && !isStale(a.updatedAt || a.timestamp, 90000)
+  );
+
+  // Build service health map from real incidents + logs
+  const serviceMap = new Map();
+  for (const log of logs) {
+    if (!log.service) continue;
+    const entry = serviceMap.get(log.service) || { service: log.service, logs: 0, activeIncidents: 0 };
+    entry.logs += 1;
+    serviceMap.set(log.service, entry);
+  }
+  for (const inc of activeIncidents) {
+    if (!inc.service) continue;
+    const entry = serviceMap.get(inc.service) || { service: inc.service, logs: 0, activeIncidents: 0 };
+    entry.activeIncidents += 1;
+    serviceMap.set(inc.service, entry);
+  }
+  const services = [...serviceMap.values()];
+
+  return (
+    <div className="space-y-6">
+      {!selectedProjectId && (
+        <StateBanner
+          type="empty"
+          title="No project selected"
+          message="Create or select a project in the Projects page to inspect live logs, incidents, and agent health."
+          action={
+            <Link
+              to="/projects"
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+            >
+              Go to Projects
+            </Link>
+          }
+        />
+      )}
+
+      {incError && <StateBanner type="error" title="Failed to load project overview" message={incError} />}
+
+      {lastFetchedAt && isStale(lastFetchedAt, 15000) && (
+        <StateBanner
+          type="warning"
+          title="Data may be stale"
+          message={`Last successful refresh was ${formatRelativeTime(lastFetchedAt)}.`}
+        />
+      )}
+
+      <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+        <MetricCard
+          label="Total Incidents"
+          value={selectedProjectId ? incidents.length : '—'}
+          hint={selectedProjectId ? 'In selected project' : 'Select project'}
+        />
+        <MetricCard
+          label="Active Incidents"
+          value={selectedProjectId ? activeIncidents.length : '—'}
+          hint="Open / investigating"
+        />
+        <MetricCard
+          label="Critical Incidents"
+          value={selectedProjectId ? criticalIncidents.length : '—'}
+          hint="Error or fatal"
+        />
+        <MetricCard
+          label="Recent Logs"
+          value={selectedProjectId ? `${logs.length}${nextToken ? '+' : ''}` : '—'}
+          hint="Loaded window"
+        />
+        <MetricCard
+          label="Connected Projects"
+          value={projects.length}
+          hint="Registered"
+        />
+        <MetricCard
+          label="Agent Health"
+          value={
+            !selectedProjectId
+              ? '—'
+              : agents.length === 0
+                ? 'Unavailable'
+                : `${healthyAgents.length}/${agents.length} online`
+          }
+          hint={agents.length === 0 ? 'No heartbeats yet' : 'Based on 90s freshness'}
+        />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card
+          className="lg:col-span-2"
+          title="Recent Incidents"
+          subtitle="Latest correlated incidents in the selected project"
+          action={
+            <Link to="/incidents" className="text-xs font-medium text-indigo-600 hover:text-indigo-500">
+              View all
+            </Link>
+          }
+        >
+          {incStatus === 'loading' && incidents.length === 0 ? (
+            <p className="text-xs text-zinc-500">Loading incidents...</p>
+          ) : incidents.length === 0 ? (
+            <p className="text-xs text-zinc-500">No incidents recorded for this project yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-200 text-zinc-500">
+                    <th className="pb-2 font-medium">Incident</th>
+                    <th className="pb-2 font-medium">Severity</th>
+                    <th className="pb-2 font-medium">Status</th>
+                    <th className="pb-2 font-medium">Count</th>
+                    <th className="pb-2 font-medium">Last Seen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {incidents.slice(0, 6).map((inc) => (
+                    <tr key={inc.incidentId} className="hover:bg-zinc-50">
+                      <td className="py-2.5 pr-3">
+                        <Link
+                          to={`/incidents/${inc.incidentId}`}
+                          className="font-medium text-zinc-900 hover:text-indigo-600"
+                        >
+                          {inc.title || inc.fingerprint || inc.incidentId}
+                        </Link>
+                        <div className="font-mono text-[11px] text-zinc-400">{inc.incidentId.slice(0, 8)}</div>
+                      </td>
+                      <td className="py-2.5 pr-3"><StatusBadge value={inc.severity} /></td>
+                      <td className="py-2.5 pr-3"><StatusBadge value={inc.status} /></td>
+                      <td className="py-2.5 pr-3 font-mono text-zinc-700">{inc.occurrenceCount || 1}</td>
+                      <td className="py-2.5 text-zinc-500">{formatTimestamp(inc.lastSeenAt || inc.updatedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <div className="space-y-6">
+          <Card title="Service Health" subtitle="Derived from observed logs and active incidents">
+            {services.length === 0 ? (
+              <p className="text-xs text-zinc-500">No service telemetry observed yet.</p>
+            ) : (
+              <ul className="space-y-2.5 text-xs">
+                {services.map((svc) => (
+                  <li key={svc.service} className="flex items-center justify-between">
+                    <div>
+                      <div className="font-medium text-zinc-800">{svc.service}</div>
+                      <div className="text-[11px] text-zinc-500">{svc.logs} recent logs</div>
+                    </div>
+                    <StatusBadge
+                      value={svc.activeIncidents > 0 ? 'degraded' : 'healthy'}
+                      label={svc.activeIncidents > 0 ? `${svc.activeIncidents} active` : 'Healthy'}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card title="Source &amp; Backend Health" subtitle="Heartbeat freshness &amp; infrastructure">
+            <dl className="space-y-2 text-xs">
+              <div className="flex justify-between">
+                <dt className="text-zinc-500">Backend API</dt>
+                <dd><StatusBadge value={health.data?.status || 'unavailable'} /></dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-500">SQS Log Queue</dt>
+                <dd><StatusBadge value={health.data?.subsystems?.sqsLogQueue} /></dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-zinc-500">Reported Agents</dt>
+                <dd className="font-mono text-zinc-700">{agents.length}</dd>
+              </div>
+            </dl>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@btm/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared schemas, constants, and error contracts for Bug Time Machine",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

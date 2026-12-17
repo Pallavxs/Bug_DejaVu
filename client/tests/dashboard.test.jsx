@@ -1,0 +1,296 @@
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Provider } from 'react-redux';
+import { MemoryRouter } from 'react-router-dom';
+import { createAppStore } from '../src/store/index.js';
+import { AppRoutes } from '../src/App.jsx';
+import { AnalysisResultPanel } from '../src/features/investigations/AnalysisResultPanel.jsx';
+import { usePolling } from '../src/hooks/usePolling.js';
+
+afterEach(() => {
+  cleanup();
+});
+
+function createFetchMock(routes = {}) {
+  return async (url, options = {}) => {
+    const pathname = new URL(url).pathname;
+    const method = (options.method || 'GET').toUpperCase();
+    const key = `${method} ${pathname}`;
+
+    if (routes[key]) {
+      const res = typeof routes[key] === 'function' ? await routes[key](url, options) : routes[key];
+      const status = res.status || 200;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => res.body
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({})
+    };
+  };
+}
+
+function renderApp(initialEntries = ['/'], fetchMock = createFetchMock()) {
+  globalThis.fetch = fetchMock;
+  const store = createAppStore();
+  return {
+    store,
+    ...render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={initialEntries}>
+          <AppRoutes />
+        </MemoryRouter>
+      </Provider>
+    )
+  };
+}
+
+describe('Phase 4: Frontend Dashboard & Live System Integration', () => {
+  it('renders sidebar navigation with all 8 routes and navigates between pages', async () => {
+    globalThis.fetch = createFetchMock({
+      'GET /v1/health': { body: { status: 'ok', service: 'btm-backend', environment: 'development', subsystems: {} } },
+      'GET /v1/projects': { body: { projects: [], count: 0 } }
+    });
+
+    renderApp(['/']);
+
+    for (const label of [
+      'Overview',
+      'Projects',
+      'Sources',
+      'Live Logs',
+      'Incidents',
+      'AI Investigations',
+      'Agent Monitor',
+      'Settings'
+    ]) {
+      assert.ok(screen.getAllByText(label).length >= 1, `Missing nav link: ${label}`);
+    }
+
+    fireEvent.click(screen.getByText('Sources'));
+    await waitFor(() => {
+      assert.ok(screen.getByText('Docker'));
+      assert.ok(screen.getByText('Railway'));
+      assert.ok(screen.getByText('AWS CloudWatch'));
+    });
+  });
+
+  it('renders Dashboard overview metrics and recent incidents from backend data', async () => {
+    const fetchMock = createFetchMock({
+      'GET /v1/health': { body: { status: 'ok', service: 'btm-backend', environment: 'development', subsystems: { sqsLogQueue: 'local-fallback' } } },
+      'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Core API', environment: 'production' }], count: 1 } },
+      'GET /v1/projects/p1/incidents': {
+        body: {
+          incidents: [
+            {
+              incidentId: 'inc-1',
+              projectId: 'p1',
+              service: 'payments',
+              title: 'payments: Timeout calling Stripe',
+              severity: 'fatal',
+              status: 'open',
+              occurrenceCount: 4,
+              firstSeenAt: '2026-12-17T10:00:00.000Z',
+              lastSeenAt: '2026-12-17T10:05:00.000Z'
+            }
+          ],
+          count: 1
+        }
+      },
+      'GET /v1/projects/p1/logs': {
+        body: {
+          logs: [{ eventId: 'e1', service: 'payments', level: 'error', message: 'Timeout', timestamp: '2026-12-17T10:05:00.000Z', source: 'docker' }],
+          count: 1
+        }
+      },
+      'GET /v1/projects/p1/agents': {
+        body: { agents: [{ agentId: 'agent-1', projectId: 'p1', status: 'healthy', connectors: ['docker'], updatedAt: new Date().toISOString() }], count: 1 }
+      }
+    });
+
+    renderApp(['/'], fetchMock);
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('payments: Timeout calling Stripe'));
+      assert.ok(screen.getByText('1/1 online'));
+    });
+  });
+
+  it('loads and creates projects on ProjectsPage', async () => {
+    const fetchMock = createFetchMock({
+      'GET /v1/health': { body: { status: 'ok', subsystems: {} } },
+      'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Existing App', environment: 'development', createdAt: '2026-12-17T10:00:00.000Z' }], count: 1 } },
+      'POST /v1/projects': (_url, opts) => {
+        const parsed = JSON.parse(opts.body);
+        return {
+          status: 201,
+          body: { projectId: 'p2', name: parsed.name, environment: parsed.environment, createdAt: '2026-12-17T11:00:00.000Z' }
+        };
+      }
+    });
+
+    renderApp(['/projects'], fetchMock);
+
+    await waitFor(() => {
+      assert.ok(screen.getAllByText('Existing App').length >= 1);
+    });
+
+    fireEvent.click(screen.getByText('New Project'));
+    fireEvent.change(screen.getByLabelText('Project Name *'), { target: { value: 'Billing Service' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Project' }));
+
+    await waitFor(() => {
+      assert.ok(screen.getAllByText('Billing Service').length >= 1);
+    });
+  });
+
+  it('loads logs safely as plain text and applies filters on LiveLogsPage', async () => {
+    const fetchMock = createFetchMock({
+      'GET /v1/health': { body: { status: 'ok', subsystems: {} } },
+      'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Core', environment: 'dev' }], count: 1 } },
+      'GET /v1/projects/p1/logs': (url) => {
+        const level = new URL(url).searchParams.get('level');
+        const all = [
+          { eventId: 'e1', service: 'auth', level: 'error', message: '<script>alert(1)</script> DB failed', timestamp: '2026-12-17T10:00:00.000Z', source: 'docker' },
+          { eventId: 'e2', service: 'web', level: 'info', message: 'Healthy ping', timestamp: '2026-12-17T10:01:00.000Z', source: 'docker' }
+        ];
+        const filtered = level ? all.filter((l) => l.level === level) : all;
+        return { body: { logs: filtered, count: filtered.length, nextToken: null } };
+      }
+    });
+
+    renderApp(['/logs'], fetchMock);
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('<script>alert(1)</script> DB failed'));
+    });
+
+    fireEvent.change(screen.getByLabelText('Filter by severity'), { target: { value: 'error' } });
+
+    await waitFor(() => {
+      assert.equal(screen.queryByText('Healthy ping'), null);
+      assert.ok(screen.getByText('<script>alert(1)</script> DB failed'));
+    });
+  });
+
+  it('renders Incidents list, Incident detail, and AI analysis safely', async () => {
+    const fetchMock = createFetchMock({
+      'GET /v1/health': { body: { status: 'ok', subsystems: {} } },
+      'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Core', environment: 'dev' }], count: 1 } },
+      'GET /v1/projects/p1/incidents': {
+        body: {
+          incidents: [
+            {
+              incidentId: 'inc-9',
+              projectId: 'p1',
+              service: 'auth',
+              title: 'auth: Redis down',
+              severity: 'error',
+              status: 'analyzed',
+              aiJobStatus: 'completed',
+              occurrenceCount: 2,
+              fingerprint: 'fp-redis'
+            }
+          ],
+          count: 1
+        }
+      },
+      'GET /v1/incidents/inc-9': {
+        body: {
+          incidentId: 'inc-9',
+          projectId: 'p1',
+          service: 'auth',
+          title: 'auth: Redis down',
+          severity: 'error',
+          status: 'analyzed',
+          aiJobStatus: 'completed',
+          occurrenceCount: 2,
+          fingerprint: 'fp-redis',
+          relatedEventIds: ['evt-1']
+        }
+      },
+      'GET /v1/incidents/inc-9/analysis-results': {
+        body: {
+          incidentId: 'inc-9',
+          latest: {
+            incidentId: 'inc-9',
+            summary: 'Redis socket unreachable.',
+            probableRootCause: {
+              statement: 'Redis container restarted',
+              confidence: 'high',
+              reasoning: 'ECONNREFUSED in auth logs'
+            },
+            evidence: [{ eventId: 'evt-1', excerpt: 'ECONNREFUSED' }],
+            suggestedFixes: ['Check Redis container health'],
+            relatedServices: ['auth', 'redis'],
+            limitations: ['No host metrics provided'],
+            model: 'qwen2.5-coder:3b',
+            generatedAt: '2026-12-17T10:05:00.000Z'
+          }
+        }
+      }
+    });
+
+    renderApp(['/incidents'], fetchMock);
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('auth: Redis down'));
+    });
+
+    fireEvent.click(screen.getByText('auth: Redis down'));
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('Redis socket unreachable.'));
+      assert.ok(screen.getByText('Redis container restarted'));
+      assert.ok(screen.getByText('Check Redis container health'));
+    });
+  });
+
+  it('displays loading, empty, and API error states accurately', async () => {
+    // Error state
+    const failingFetch = async () => {
+      throw new Error('Backend unreachable');
+    };
+    renderApp(['/projects'], failingFetch);
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('Error loading projects'));
+      assert.ok(screen.getByText('Backend unreachable'));
+    });
+
+    cleanup();
+
+    // Analysis unavailable state
+    render(<AnalysisResultPanel analysis={null} status="succeeded" error={null} />);
+    assert.ok(screen.getByText(/Analysis unavailable/));
+  });
+
+  it('cleans up polling timers on unmount without overlapping ticks', async () => {
+    let calls = 0;
+    function PollingHarness() {
+      usePolling(
+        async () => {
+          calls += 1;
+        },
+        30,
+        true
+      );
+      return <div>polling</div>;
+    }
+
+    const { unmount } = render(<PollingHarness />);
+    await new Promise((r) => setTimeout(r, 80));
+    const countBeforeUnmount = calls;
+    assert.ok(countBeforeUnmount >= 1);
+
+    unmount();
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(calls, countBeforeUnmount);
+  });
+});

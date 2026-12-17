@@ -1,0 +1,109 @@
+import { useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Card } from '../../components/Card.jsx';
+import { StatusBadge } from '../../components/StatusBadge.jsx';
+import { StateBanner } from '../../components/StateBanner.jsx';
+import { loadProjectAgents } from '../agents/agentsSlice.js';
+import { loadProjectLogs } from '../logs/logsSlice.js';
+import { formatTimestamp, isStale } from '../../utils/formatters.js';
+
+const SOURCE_DEFINITIONS = [
+  {
+    id: 'docker',
+    name: 'Docker',
+    description: 'Local Docker daemon socket/named pipe collector via Dockerode.',
+    implemented: true
+  },
+  {
+    id: 'railway',
+    name: 'Railway',
+    description: 'Railway log streaming connector (interface stub prepared in agent).',
+    implemented: false
+  },
+  {
+    id: 'cloudwatch',
+    name: 'AWS CloudWatch',
+    description: 'CloudWatch Logs group subscriber (interface stub prepared in agent).',
+    implemented: false
+  }
+];
+
+export function SourcesPage() {
+  const dispatch = useDispatch();
+  const { selectedProjectId } = useSelector((state) => state.projects);
+  const { items: agents } = useSelector((state) => state.agents);
+  const { items: logs } = useSelector((state) => state.logs);
+
+  useEffect(() => {
+    if (selectedProjectId) {
+      dispatch(loadProjectAgents(selectedProjectId));
+      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 } }));
+    }
+  }, [dispatch, selectedProjectId]);
+
+  function getSourceState(def) {
+    if (!def.implemented) {
+      return { status: 'coming soon', lastHeartbeat: null, lastEvent: null };
+    }
+
+    const matchingAgents = agents.filter((a) => (a.connectors || []).includes(def.id));
+    const latestAgent = matchingAgents[0] || null;
+    const latestLog = logs.find((l) => l.source === def.id) || null;
+
+    if (!latestAgent) {
+      return {
+        status: 'not configured',
+        lastHeartbeat: null,
+        lastEvent: latestLog?.timestamp || null
+      };
+    }
+
+    const hbTime = latestAgent.updatedAt || latestAgent.timestamp;
+    const connected = latestAgent.status === 'healthy' && !isStale(hbTime, 90000);
+
+    return {
+      status: connected ? 'connected' : 'disconnected',
+      lastHeartbeat: hbTime,
+      lastEvent: latestLog?.timestamp || null
+    };
+  }
+
+  return (
+    <div className="space-y-6">
+      <StateBanner
+        type="info"
+        title="Source Status Derived from Live Agent Heartbeats"
+        message="Dedicated source CRUD endpoints are not yet implemented. Connection status reflects real agent heartbeats and observed log events."
+      />
+
+      <div className="grid gap-4 md:grid-cols-3">
+        {SOURCE_DEFINITIONS.map((def) => {
+          const state = getSourceState(def);
+          return (
+            <Card
+              key={def.id}
+              title={def.name}
+              subtitle={def.description}
+              action={<StatusBadge value={state.status} />}
+            >
+              <dl className="space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <dt className="text-zinc-500">Project</dt>
+                  <dd className="font-mono text-zinc-700">{selectedProjectId || '—'}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-zinc-500">Last Heartbeat</dt>
+                  <dd className="text-zinc-700">{formatTimestamp(state.lastHeartbeat)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-zinc-500">Last Event Received</dt>
+                  <dd className="text-zinc-700">{formatTimestamp(state.lastEvent)}</dd>
+                </div>
+              </dl>
+            </Card>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
