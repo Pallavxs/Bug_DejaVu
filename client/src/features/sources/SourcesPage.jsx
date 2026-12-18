@@ -17,8 +17,8 @@ const SOURCE_DEFINITIONS = [
   {
     id: 'railway',
     name: 'Railway',
-    description: 'Railway log streaming connector (interface stub prepared in agent).',
-    implemented: false
+    description: 'Railway GraphQL deployment log connector (requires RAILWAY_API_TOKEN).',
+    implemented: true
   },
   {
     id: 'cloudwatch',
@@ -46,9 +46,12 @@ export function SourcesPage() {
       return { status: 'coming soon', lastHeartbeat: null, lastEvent: null };
     }
 
-    const matchingAgents = agents.filter((a) => (a.connectors || []).includes(def.id));
+    const matchingAgents = agents.filter(
+      (a) => (a.connectors || []).includes(def.id) || a.connectorHealth?.[def.id]
+    );
     const latestAgent = matchingAgents[0] || null;
     const latestLog = logs.find((l) => l.source === def.id) || null;
+    const connHealth = latestAgent?.connectorHealth?.[def.id] || null;
 
     if (!latestAgent) {
       return {
@@ -59,12 +62,13 @@ export function SourcesPage() {
     }
 
     const hbTime = latestAgent.updatedAt || latestAgent.timestamp;
-    const connected = latestAgent.status === 'healthy' && !isStale(hbTime, 90000);
+    const isSourceConnected = connHealth ? connHealth.connected : (latestAgent.connectors || []).includes(def.id);
+    const connected = isSourceConnected && latestAgent.status === 'healthy' && !isStale(hbTime, 90000);
 
     return {
       status: connected ? 'connected' : 'disconnected',
       lastHeartbeat: hbTime,
-      lastEvent: latestLog?.timestamp || null
+      lastEvent: connHealth?.lastCollectionAt || latestLog?.timestamp || null
     };
   }
 

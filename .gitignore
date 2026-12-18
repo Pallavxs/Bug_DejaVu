@@ -24,6 +24,12 @@ samconfig.toml.bak
 npm-debug.log*
 logs/
 
+# Local SQLite database & evidence files
+data/
+*.db
+*.db-wal
+*.db-shm
+
 # OS / Editor
 .DS_Store
 Thumbs.db

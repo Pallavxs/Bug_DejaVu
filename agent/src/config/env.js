@@ -22,6 +22,13 @@ export function loadAgentConfig(env = process.env) {
     enableDockerConnector: env.ENABLE_DOCKER_CONNECTOR !== 'false',
     dockerSocketPath: env.DOCKER_SOCKET_PATH || defaultDockerSocketPath(),
     enableRailwayConnector: env.ENABLE_RAILWAY_CONNECTOR === 'true',
+    railwayApiToken: env.RAILWAY_API_TOKEN || '',
+    railwayProjectId: env.RAILWAY_PROJECT_ID || '',
+    railwayServiceId: env.RAILWAY_SERVICE_ID || '',
+    railwayEnvironmentId: env.RAILWAY_ENVIRONMENT_ID || '',
+    railwayServiceName: env.RAILWAY_SERVICE_NAME || 'railway-service',
+    railwayPollIntervalMs: Number(env.RAILWAY_POLL_INTERVAL_MS || 5000),
+    railwayCheckpointFile: env.RAILWAY_CHECKPOINT_FILE || '',
     enableCloudWatchConnector: env.ENABLE_CLOUDWATCH_CONNECTOR === 'true'
   };
 }

@@ -34,4 +34,20 @@ describe('GET /v1/health handler', () => {
     assert.equal(body.status, 'ok');
     assert.equal(body.subsystems.ollama.status, 'unavailable');
   });
+
+  it('reports local-memory-fallback even when AWS table names exist in local .env', async () => {
+    const config = loadBackendConfig({
+      USE_LOCAL_MEMORY_FALLBACK: 'true',
+      DYNAMO_HEARTBEATS_TABLE: 'btm-heartbeats-dev',
+      S3_EVIDENCE_BUCKET: 'btm-evidence-dev'
+    });
+    const handler = buildHealthHandler({ config });
+    const response = await handler();
+    const body = JSON.parse(response.body);
+
+    assert.equal(body.persistenceAdapter, 'local-memory-fallback');
+    assert.equal(body.awsStatus, 'aws-not-configured');
+    assert.equal(body.subsystems.dynamoHeartbeats, 'local-memory-fallback');
+    assert.equal(body.subsystems.s3EvidenceBucket, 'local-memory-fallback');
+  });
 });

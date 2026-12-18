@@ -8,10 +8,14 @@ export function isProductionRuntime(env = process.env) {
 
 export function loadBackendConfig(env = process.env) {
   const prod = isProductionRuntime(env);
+  const storageProvider = (env.STORAGE_PROVIDER || (prod ? 'aws' : 'sqlite')).toLowerCase();
 
   return {
     nodeEnv: env.NODE_ENV || 'development',
     isProduction: prod,
+    storageProvider,
+    sqliteDbPath: env.SQLITE_DB_PATH || 'data/btm-local.db',
+    localEvidenceDir: env.LOCAL_EVIDENCE_DIR || 'data/evidence',
     port: Number(env.PORT || 4000),
     serviceName: env.SERVICE_NAME || 'btm-backend',
     logLevel: env.LOG_LEVEL || 'info',
@@ -48,7 +52,15 @@ export function loadBackendConfig(env = process.env) {
  * @param {string[]} requiredKeys
  */
 export function validateProductionConfig(config, requiredKeys = []) {
+  if (!['sqlite', 'aws'].includes(config.storageProvider)) {
+    throw new Error(`FATAL: Unsupported STORAGE_PROVIDER "${config.storageProvider}". Must be "sqlite" or "aws".`);
+  }
+
   if (!config.isProduction) return;
+
+  if (config.storageProvider !== 'aws') {
+    throw new Error(`FATAL: STORAGE_PROVIDER="${config.storageProvider}" is forbidden in production/Lambda runtime; must be "aws"`);
+  }
 
   if (config.useLocalMemoryFallback) {
     throw new Error('FATAL: USE_LOCAL_MEMORY_FALLBACK=true is forbidden in production/Lambda runtime');

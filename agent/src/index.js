@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadAgentConfig } from './config/env.js';
 import { createLogger } from './utils/logger.js';
 import { DockerConnector } from './connectors/docker/dockerConnector.js';
@@ -24,7 +26,18 @@ export async function startAgent(env = process.env, deps = {}) {
       );
     }
     if (config.enableRailwayConnector) {
-      connectors.push(new RailwayConnector({ logger }));
+      connectors.push(
+        new RailwayConnector({
+          apiToken: config.railwayApiToken,
+          projectId: config.railwayProjectId,
+          serviceId: config.railwayServiceId,
+          environmentId: config.railwayEnvironmentId,
+          serviceName: config.railwayServiceName,
+          pollIntervalMs: config.railwayPollIntervalMs,
+          checkpointFile: config.railwayCheckpointFile,
+          logger
+        })
+      );
     }
     if (config.enableCloudWatchConnector) {
       connectors.push(new CloudWatchConnector({ logger }));
@@ -47,7 +60,6 @@ export async function startAgent(env = process.env, deps = {}) {
     createHeartbeatReporter({ config, connectors, transport, logger });
 
   transport.start();
-  heartbeat.start();
 
   for (const connector of connectors) {
     try {
@@ -67,6 +79,8 @@ export async function startAgent(env = process.env, deps = {}) {
     }
   }
 
+  heartbeat.start();
+
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
@@ -85,6 +99,6 @@ export async function startAgent(env = process.env, deps = {}) {
   return { config, connectors, transport, heartbeat, shutdown };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   startAgent();
 }

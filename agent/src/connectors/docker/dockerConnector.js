@@ -57,6 +57,15 @@ export function parseDockerLogLine(rawLine, stream = 'stdout') {
   };
 }
 
+function sanitizeContainerLabels(labels = {}) {
+  const safe = {};
+  for (const [k, v] of Object.entries(labels || {})) {
+    if (/secret|token|password|passwd|api[_-]?key/i.test(k)) continue;
+    safe[k] = String(v);
+  }
+  return safe;
+}
+
 /**
  * Docker log connector using local Unix socket or Windows named pipe.
  * Never exposes the Docker socket over an unauthenticated network connection and
@@ -134,6 +143,7 @@ export class DockerConnector extends BaseConnector {
               metadata: {
                 containerName,
                 image: info.Image,
+                containerLabels: sanitizeContainerLabels(info.Labels),
                 stream: parsed.stream
               }
             });

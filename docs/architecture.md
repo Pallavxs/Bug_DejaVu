@@ -1,26 +1,55 @@
-# Bug Time Machine (BTM) — Architecture Overview
+# Bug Time Machine (BTM) — System Architecture
 
-## 1. Monorepo Modules & Responsibilities
+## 1. End-to-End Data Flow
 
-| Module | Stack | Responsibility |
+```mermaid
+flowchart TD
+    DC["Docker Containers (stdout / stderr)"] --> AG["BTM Agent (agent/src/index.js)"]
+    RW["Railway Deployments (GraphQL v2)"] --> AG
+    AG -->|"Log Normalizer + Secret Redactor"| BT["Batch Transport (POST /v1/ingest/logs)"]
+    AG -->|"Periodic Heartbeat"| HB["Heartbeat Endpoint (POST /v1/ingest/heartbeat)"]
+    BT --> BE["Backend API (localServer.js / API Gateway + Lambda)"]
+    HB --> BE
+    BE -->|"202 Accepted -> Async Queue"| LP["Log Processor (logProcessor.js)"]
+    LP -->|"Idempotency + Storage"| DB["DynamoDB / Local Memory Store + S3"]
+    LP -->|"Fingerprint + Burst + Correlation"| ID["Incident Detection & Deduplication"]
+    ID -->|"New Incident Job"| AIQ["IncidentAnalysisQueue (SQS / Local Queue)"]
+    AIQ --> AW["AI Worker (ai-worker/src/index.js)"]
+    AW -->|"Bounded Context + Untrusted-Log Prompt"| OL["Local Ollama (qwen2.5-coder:3b)"]
+    OL -->|"Validated JSON + eventId Check"| AW
+    AW -->|"X-Worker-Key Auth"| AR["POST /v1/internal/incidents/:id/analysis-results"]
+    AR --> DB
+    DB -->|"REST Polling (4-10s)"| UI["React + Redux Toolkit Dashboard (client/)"]
+```
+
+## 2. Step-by-Step Pipeline
+
+1. **Collection (`agent/`)**:
+   - `DockerConnector` connects to the local Docker named pipe (`//./pipe/docker_engine` on Windows) or Unix socket (`/var/run/docker.sock`), discovers running containers, demultiplexes 8-byte Docker stream headers into `stdout`/`stderr`, and watches container lifecycle events.
+   - `RailwayConnector` polls Railway's GraphQL API v2 (`deploymentLogs`), maps severity levels, tracks a timestamp `checkpoint`, and deduplicates entries.
+2. **Normalization & Redaction (`agent/`)**:
+   - `redactor.js` strips Bearer tokens, AWS keys (`AKIA...`/`ASIA...`), embedded DB passwords, and `key=value` secrets **before** logs leave the agent.
+   - `logNormalizer.js` normalizes events into `@btm/shared`'s `UnifiedLogEvent` contract (UTC ISO-8601 timestamp, UUID `eventId`, payload size limits).
+3. **Ingestion (`backend/`)**:
+   - `POST /v1/ingest/logs` authenticates the agent (`X-Agent-Key`), validates the batch, and enqueues it asynchronously, returning `202 Accepted` immediately without waiting for AI inference.
+   - `POST /v1/ingest/heartbeat` records agent status, active `connectors`, `connectorHealth`, and `lastCollectionAt`.
+4. **Processing, Incident Detection & Correlation (`backend/`)**:
+   - `logProcessor.js` claims each `eventId` idempotently, stores logs, computes normalized error fingerprints, deduplicates repeated errors into a single incident (incrementing `occurrenceCount` and escalating severity on bursts), correlates related events (`traceId`, `requestId`, `service`, `deploymentId`, time window), and writes evidence bundles.
+5. **AI Investigation (`ai-worker/`)**:
+   - `contextRetriever.js` gathers bounded context (`maxLogs`, `windowMinutes`) without unrestricted scans.
+   - `incidentPromptBuilder.js` treats all log text as untrusted data and instructs `qwen2.5-coder:3b` to separate confirmed facts from hypotheses.
+   - `responseValidator.js` rejects non-JSON output or hallucinated `eventId` references, then submits via `POST /v1/internal/incidents/:incidentId/analysis-results` (`X-Worker-Key`).
+6. **Dashboard (`client/`)**:
+   - React + Redux Toolkit polls backend endpoints (`GET /v1/health`, `/v1/projects`, `/v1/projects/:id/logs`, `/v1/projects/:id/incidents`, `/v1/incidents/:id/analysis-results`, `/v1/projects/:id/agents`) with visibility-aware `usePolling`.
+
+## 3. Local Development vs Planned AWS Architecture
+
+| Component | Local Development (`USE_LOCAL_MEMORY_FALLBACK=true`) | Planned AWS SAM Architecture (`infrastructure/template.yaml`) |
 | --- | --- | --- |
-| `shared/` | Node.js ESM | Canonical schemas (log event, incident, heartbeat, AI analysis), constants, and typed `AppError` hierarchy. |
-| `backend/` | Node.js ESM, AWS Lambda, SDK v3 | API Gateway handlers (`handler -> service -> repository`), agent auth, async SQS log ingestion, DynamoDB & S3 adapters. |
-| `client/` | React, Vite, Redux Toolkit, Tailwind CSS | Feature-based UI shell, API client, Redux store, and System & Agent Health view. |
-| `agent/` | Node.js ESM, Dockerode | Independent log collector with pluggable connectors (`docker`, `railway`, `cloudwatch`), secret redaction, normalization, batch transport, and heartbeats. |
-| `ai-worker/` | Node.js ESM, Ollama (`qwen2.5-coder:3b`), SQS | Asynchronous incident investigation worker using a swappable AI provider abstraction. |
-| `infrastructure/` | AWS SAM / CloudFormation | Infrastructure-as-code for HTTP API, Lambdas, SQS + DLQs, DynamoDB tables, S3 evidence bucket, and least-privilege IAM. |
-
-## 2. Data Flow (Foundation Phase)
-
-1. **Collection (`agent/`)**: Connectors stream logs locally (Docker via local socket/named pipe, never unauthenticated TCP). `redactor.js` strips tokens/keys/passwords, and `logNormalizer.js` maps events to `@btm/shared`.
-2. **Ingestion (`backend/`)**: `POST /v1/ingest/logs` authenticates the agent (`X-Agent-Key` / `Bearer`), validates and normalizes the batch, and enqueues it onto `LogIngestionQueue` (SQS) returning `202 Accepted` immediately without waiting for AI inference.
-3. **Heartbeat (`agent/` -> `backend/`)**: `POST /v1/ingest/heartbeat` records agent connectivity and active connectors in `AgentHeartbeatsTable` (DynamoDB).
-4. **AI Investigation (`ai-worker/`)**: Consumes jobs from `IncidentAnalysisQueue` (SQS), builds evidence-based prompts treating log messages as untrusted data, queries Ollama (`qwen2.5-coder:3b`), validates structured hypotheses, and submits results to the backend.
-
-## 3. Key Architectural Decisions
-
-- **No TypeScript**: Consistent JavaScript ES Modules across all workspaces for zero-build backend/agent/worker execution.
-- **Independent Local Components**: The AWS backend never depends on the user's laptop or Ollama being online. `GET /v1/health` succeeds even when Ollama is disabled or unreachable.
-- **AI Safety Boundaries**: `ai-worker/` never executes shell commands, modifies source code, or deploys fixes; root causes are framed strictly as hypotheses backed by `eventId` evidence.
-- **Local Development Fallback**: When `USE_LOCAL_MEMORY_FALLBACK=true` and AWS resource env vars are empty, `backend/src/localServer.js` uses in-memory queue/store adapters so ingestion and health checks can be verified locally without AWS credentials.
+| **HTTP API** | `backend/src/localServer.js` (`node:http` on `:4000`) | API Gateway HTTP API + Cognito JWT Authorizer |
+| **Compute** | In-process handlers + `setImmediate` async processor | 9 AWS Lambda functions (`nodejs20.x`, `arm64`) |
+| **Queues** | In-memory arrays (`memoryLogQueue`, `memoryAiQueue`) | Amazon SQS (`LogIngestionQueue`, `IncidentAnalysisQueue` + DLQs) |
+| **Database** | In-memory `Map`/array state (`createDynamoMemoryState`) | 6 Amazon DynamoDB tables with GSIs & TTL |
+| **Evidence Storage** | In-memory `Map` (`s3Repository.memoryObjects`) | Amazon S3 `EvidenceBucket` (AES256, 90d lifecycle) |
+| **Auth Secrets** | `BTM_AGENT_API_KEY` / `BTM_WORKER_API_KEY` env vars | AWS Secrets Manager (`AgentApiKeySecret`, `WorkerApiKeySecret`) |
+| **Status** | **Verified locally** | **Not deployed / Not live-verified** |

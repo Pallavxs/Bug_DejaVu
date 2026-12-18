@@ -1,8 +1,24 @@
 # Bug Time Machine — AWS Deployment & Verification Procedure (PowerShell)
 
+## 0. Install & Configure AWS CLI and SAM CLI (Windows PowerShell)
+
+If `aws` or `sam` are not installed on Windows 11:
+
+```powershell
+# Install AWS CLI v2 and AWS SAM CLI via winget
+winget install Amazon.AWSCLI
+winget install Amazon.SAM-CLI
+
+# Restart PowerShell, then configure local credentials (never paste keys into chat or code)
+aws configure --profile btm-dev
+$env:AWS_PROFILE = "btm-dev"
+```
+
 ## Prerequisites & Pre-Deployment Checks
 
-> Do not deploy resources without reviewing [cost-estimate.md](file:///c:/Github%20Projects/Bug_DejaVu/docs/cost-estimate.md) and verifying IAM permissions.
+> **Budget & Cost Notice (~\$100 Budget)**: This stack uses only serverless services (Lambda `arm64`, API Gateway HTTP API, DynamoDB on-demand with TTL, SQS, S3 with 90-day lifecycle, Secrets Manager, Cognito) with **no** NAT Gateways or always-on EC2 instances. Estimated cost is **~\$1.00–\$8.00/month** for demo/moderate traffic (see [cost-estimate.md](cost-estimate.md)). Set an **AWS Budgets** alert in the Billing Console, noting that budget alerts are notifications only and **not** hard spending caps.
+>
+> Do not deploy resources without reviewing [cost-estimate.md](cost-estimate.md) and verifying IAM permissions.
 
 ### 1. Verify AWS CLI
 ```powershell

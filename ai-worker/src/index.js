@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ValidationError } from '@btm/shared';
 import { loadAiWorkerConfig } from './config/env.js';
 import { createLogger } from './utils/logger.js';
@@ -82,6 +84,6 @@ export async function startAiWorker(env = process.env) {
   return { config, provider, contextRetriever, backendClient, consumer, logger };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   startAiWorker();
 }

@@ -1,9 +1,8 @@
 import http from 'node:http';
 import { loadBackendConfig } from './config/env.js';
 import { createLogger } from './utils/logger.js';
-import { createDynamoMemoryState, createDynamoRepository } from './repositories/dynamoRepository.js';
+import { createStorageProvider } from './storage/index.js';
 import { createSqsRepository } from './repositories/sqsRepository.js';
-import { createS3Repository } from './repositories/s3Repository.js';
 import { buildHealthHandler } from './handlers/healthHandler.js';
 import { buildIngestLogsHandler } from './handlers/ingestLogsHandler.js';
 import { buildIngestHeartbeatHandler } from './handlers/ingestHeartbeatHandler.js';
@@ -18,36 +17,91 @@ import { jsonResponse } from './shared/httpResponse.js';
 
 const config = loadBackendConfig({
   ...process.env,
+  STORAGE_PROVIDER: process.env.STORAGE_PROVIDER || 'sqlite',
   BTM_AGENT_API_KEY: process.env.BTM_AGENT_API_KEY || 'local-dev-agent-key',
   BTM_WORKER_API_KEY: process.env.BTM_WORKER_API_KEY || 'local-dev-worker-key',
-  USE_LOCAL_MEMORY_FALLBACK: process.env.USE_LOCAL_MEMORY_FALLBACK || 'true'
+  OLLAMA_ENABLED: process.env.OLLAMA_ENABLED || 'true',
+  USE_LOCAL_MEMORY_FALLBACK: 'false'
 });
 
 const logger = createLogger(config.serviceName, config.logLevel);
-const memoryState = createDynamoMemoryState();
-const dynamoRepository = createDynamoRepository({ region: config.awsRegion, memoryState });
+const storage = createStorageProvider(config);
+const dataRepository = storage.dataRepository;
+const evidenceRepository = storage.evidenceRepository;
+
 const memoryLogQueue = [];
 const memoryAiQueue = [];
 const sqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryLogQueue });
 const aiSqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryAiQueue });
-const s3Repository = createS3Repository({ region: config.awsRegion });
 const aiJobPublisher = createAiJobPublisher({ sqsRepository: aiSqsRepository, queueUrl: '' });
 const logProcessor = createLogProcessor({
   config,
-  dynamoRepository,
-  s3Repository,
+  dynamoRepository: dataRepository,
+  s3Repository: evidenceRepository,
   aiJobPublisher,
   logger
 });
 
+async function ensureLocalProject(projectId) {
+  if (!projectId) return;
+  const existing = await dataRepository.getProjectById('', projectId);
+  if (existing) return;
+  const now = new Date().toISOString();
+  await dataRepository.putProject('', {
+    projectId,
+    name: projectId === 'default-project' ? 'Default Project' : projectId,
+    environment: config.nodeEnv,
+    description: 'Auto-registered local workspace project',
+    ownerId: 'local-dev-user',
+    createdAt: now,
+    updatedAt: now
+  });
+}
+
+await ensureLocalProject('default-project');
+
+async function drainLocalLogQueue() {
+  if (typeof dataRepository.claimPendingLocalJobs !== 'function') return;
+  const jobs = dataRepository.claimPendingLocalJobs('log_ingestion', 25);
+  for (const job of jobs) {
+    try {
+      const { batchItemFailures } = await logProcessor.processSqsEvent({
+        Records: [{ messageId: `sqlite-job-${job.id}`, body: JSON.stringify(job.payload) }]
+      });
+      if (batchItemFailures.length > 0) {
+        dataRepository.failLocalJob(job.id, 'Partial batch failure during log processing');
+      } else {
+        dataRepository.completeLocalJob(job.id);
+      }
+    } catch (err) {
+      dataRepository.failLocalJob(job.id, err.message);
+      logger.error('Local SQLite queue job failed', { jobId: job.id, message: err.message });
+    }
+  }
+}
+
+// Recover any processing or pending local queue jobs from an interrupted run
+if (typeof dataRepository.recoverExpiredLeases === 'function') {
+  dataRepository.recoverExpiredLeases('log_ingestion', { forceAllProcessing: true });
+}
+await drainLocalLogQueue();
+
+if (typeof dataRepository.runRetentionCleanup === 'function') {
+  dataRepository.runRetentionCleanup();
+  const retentionTimer = setInterval(() => {
+    dataRepository.runRetentionCleanup();
+  }, 60 * 60 * 1000);
+  retentionTimer.unref?.();
+}
+
 const healthHandler = buildHealthHandler({ config, logger });
-const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository, dynamoRepository });
-const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository, dynamoRepository });
-const projectsHandler = buildProjectsHandler({ config, logger, dynamoRepository });
-const queryLogsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository });
-const queryIncidentsHandler = buildQueryIncidentsHandler({ config, logger, dynamoRepository });
-const queryAgentsHandler = buildQueryAgentsHandler({ config, logger, dynamoRepository });
-const analysisResultsHandler = buildAnalysisResultsHandler({ config, logger, dynamoRepository });
+const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
+const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
+const projectsHandler = buildProjectsHandler({ config, logger, dynamoRepository: dataRepository });
+const queryLogsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository: dataRepository });
+const queryIncidentsHandler = buildQueryIncidentsHandler({ config, logger, dynamoRepository: dataRepository });
+const queryAgentsHandler = buildQueryAgentsHandler({ config, logger, dynamoRepository: dataRepository });
+const analysisResultsHandler = buildAnalysisResultsHandler({ config, logger, dynamoRepository: dataRepository });
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -95,21 +149,32 @@ const server = http.createServer(async (req, res) => {
     result = await ingestLogsHandler(lambdaEvent);
     if (result.statusCode === 202 && process.env.ENABLE_LOCAL_ASYNC_PIPELINE !== 'false') {
       const queued = memoryLogQueue.splice(0, memoryLogQueue.length);
+      for (const q of queued) {
+        for (const evt of q.payload?.events || []) {
+          await ensureLocalProject(evt.projectId);
+        }
+        if (typeof dataRepository.enqueueLocalJob === 'function') {
+          dataRepository.enqueueLocalJob('log_ingestion', q.payload);
+        }
+      }
       if (queued.length > 0) {
         setImmediate(() => {
-          logProcessor
-            .processSqsEvent({
-              Records: queued.map((q, idx) => ({
-                messageId: `local-${Date.now()}-${idx}`,
-                body: JSON.stringify(q.payload)
-              }))
-            })
-            .catch((err) => logger.error('Local async log processor error', { message: err.message }));
+          drainLocalLogQueue().catch((err) =>
+            logger.error('Local async log processor error', { message: err.message })
+          );
         });
       }
     }
   } else if (req.method === 'POST' && url.pathname === '/v1/ingest/heartbeat') {
     result = await ingestHeartbeatHandler(lambdaEvent);
+    if (result.statusCode === 200) {
+      try {
+        const hbBody = JSON.parse(body || '{}');
+        await ensureLocalProject(hbBody.projectId);
+      } catch {
+        // Ignore parse error
+      }
+    }
   } else if ((req.method === 'GET' || req.method === 'POST') && url.pathname === '/v1/projects') {
     result = await projectsHandler(lambdaEvent);
   } else if (req.method === 'GET' && projectLogsMatch) {
@@ -141,5 +206,20 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(config.port, () => {
-  logger.info('Backend local dev server listening', { port: config.port });
+  logger.info('Backend local dev server listening', {
+    port: config.port,
+    storageProvider: storage.provider,
+    sqliteDbPath: config.storageProvider === 'sqlite' ? config.sqliteDbPath : undefined
+  });
 });
+
+function shutdown() {
+  logger.info('Shutting down local backend server');
+  server.close(() => {
+    storage.close();
+    process.exit(0);
+  });
+}
+
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);

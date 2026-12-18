@@ -5,7 +5,7 @@
   "description": "Bug Time Machine AWS Lambda backend",
   "type": "module",
   "scripts": {
-    "dev": "node src/localServer.js",
+    "dev": "node --env-file-if-exists=.env src/localServer.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
