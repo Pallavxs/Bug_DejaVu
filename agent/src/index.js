@@ -83,11 +83,17 @@ export async function startAgent(env = process.env, deps = {}) {
 
   heartbeat.start();
 
+  const keepAlive = deps.keepAlive ?? deps.registerSignals !== false;
+  const keepAliveTimer = keepAlive ? setInterval(() => {}, 60_000) : null;
+
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info('Shutting down BTM agent');
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer);
+    }
     heartbeat.stop();
     await Promise.all(connectors.map((c) => c.stop()));
     await transport.stop();
@@ -97,6 +103,12 @@ export async function startAgent(env = process.env, deps = {}) {
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
   }
+
+  logger.info('BTM agent started', {
+    agentId: config.agentId,
+    projectId: config.projectId,
+    connectors: connectors.map((c) => c.source)
+  });
 
   return { config, connectors, transport, heartbeat, shutdown };
 }

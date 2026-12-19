@@ -53,35 +53,80 @@ export async function processAnalysisJob(job, { provider, contextRetriever, back
   return validated;
 }
 
-export async function startAiWorker(env = process.env) {
+export async function startAiWorker(env = process.env, deps = {}) {
   const config = loadAiWorkerConfig(env);
-  const logger = createLogger('btm-ai-worker', config.logLevel);
-  const provider = createAiProvider(config);
-  const backendClient = createBackendClient({
-    backendUrl: config.backendUrl,
-    workerApiKey: config.workerApiKey
-  });
-  const contextRetriever = createContextRetriever({
-    backendClient,
-    maxLogs: config.contextMaxLogs,
-    windowMinutes: config.contextWindowMinutes,
-    logger
-  });
-  const consumer = createSqsJobConsumer({
-    region: config.awsRegion,
-    queueUrl: config.sqsAiQueueUrl,
-    logger
-  });
+  const logger = deps.logger || createLogger('btm-ai-worker', config.logLevel);
+  const provider = deps.provider || createAiProvider(config);
+  const backendClient =
+    deps.backendClient ||
+    createBackendClient({
+      backendUrl: config.backendUrl,
+      workerApiKey: config.workerApiKey
+    });
+  const contextRetriever =
+    deps.contextRetriever ||
+    createContextRetriever({
+      backendClient,
+      maxLogs: config.contextMaxLogs,
+      windowMinutes: config.contextWindowMinutes,
+      logger
+    });
+  const consumer =
+    deps.consumer ||
+    createSqsJobConsumer({
+      region: config.awsRegion,
+      queueUrl: config.sqsAiQueueUrl,
+      logger
+    });
 
   const health = await provider.healthCheck();
   logger.info('AI worker initialized', {
     workerId: config.workerId,
     provider: provider.name,
     model: provider.model,
+    queueConfigured: Boolean(config.sqsAiQueueUrl),
+    pollIntervalMs: config.pollIntervalMs,
     health
   });
 
-  return { config, provider, contextRetriever, backendClient, consumer, logger };
+  let shuttingDown = false;
+  let pollTimer = null;
+
+  const runPollCycle = async () => {
+    if (shuttingDown) return;
+    try {
+      await consumer.pollOnce((job) =>
+        processAnalysisJob(job, { provider, contextRetriever, backendClient, logger })
+      );
+    } catch (err) {
+      logger.warn('AI worker poll failed', { error: err.message });
+    } finally {
+      if (!shuttingDown && deps.startPolling !== false) {
+        pollTimer = setTimeout(runPollCycle, config.pollIntervalMs);
+      }
+    }
+  };
+
+  if (deps.startPolling !== false) {
+    pollTimer = setTimeout(runPollCycle, config.pollIntervalMs);
+  }
+
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('Shutting down BTM AI worker', { workerId: config.workerId });
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  if (deps.registerSignals !== false) {
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  }
+
+  return { config, provider, contextRetriever, backendClient, consumer, logger, shutdown };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
