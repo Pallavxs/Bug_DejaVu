@@ -1,4 +1,4 @@
-# Bug Time Machine — Railway Log Integration Setup
+# Bug_DejaVu — Railway Log Integration Setup
 
 ## 1. Obtaining Railway Credentials & IDs
 

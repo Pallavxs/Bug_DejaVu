@@ -2,7 +2,7 @@
   "name": "bug-time-machine",
   "version": "0.1.0",
   "private": true,
-  "description": "Bug Time Machine (BTM) - AI-powered real-time log monitoring and incident investigation platform",
+  "description": "Bug_DejaVu - AI-powered real-time log monitoring and incident investigation platform",
   "type": "module",
   "workspaces": [
     "shared",

@@ -1,6 +1,6 @@
-# Bug Time Machine — Ollama & AI Worker Setup
+# Bug_DejaVu — Ollama & AI Worker Setup
 
-## 1. Role in Bug Time Machine
+## 1. Role in Bug_DejaVu
 `ai-worker/` uses local **Ollama** with **`qwen2.5-coder:3b`** (`OLLAMA_MODEL` default) to investigate correlated incidents, summarize what happened, propose probable root-cause **hypotheses** backed by `eventId` evidence, and list suggested debugging steps and limitations.
 
 - **Safety Rules**: All log messages are treated as **untrusted data**. `ai-worker/` never executes shell commands, never modifies source code, and rejects any AI response that omits required fields or references hallucinated `eventId`s not in the retrieved context.

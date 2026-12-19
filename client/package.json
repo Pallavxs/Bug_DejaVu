@@ -2,7 +2,7 @@
   "name": "@btm/client",
   "version": "0.1.0",
   "private": true,
-  "description": "Bug Time Machine React frontend",
+  "description": "Bug_DejaVu React frontend",
   "type": "module",
   "scripts": {
     "dev": "vite",

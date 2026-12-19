@@ -12,10 +12,10 @@ import { formatRelativeTime, formatTimestamp, isStale } from '../../utils/format
 
 function MetricCard({ label, value, hint }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-4">
-      <div className="text-xs font-medium text-zinc-500">{label}</div>
-      <div className="mt-1.5 text-2xl font-semibold tracking-tight text-zinc-900">{value}</div>
-      {hint && <div className="mt-1 text-[11px] text-zinc-500">{hint}</div>}
+    <div className="rounded-xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
+      <div className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">{label}</div>
+      <div className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 tabular-nums">{value}</div>
+      {hint && <div className="mt-1 text-[11px] text-zinc-400">{hint}</div>}
     </div>
   );
 }
@@ -79,7 +79,7 @@ export function OverviewPage() {
           action={
             <Link
               to="/projects"
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+              className="rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-600 transition-colors"
             >
               Go to Projects
             </Link>
@@ -138,47 +138,50 @@ export function OverviewPage() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card
+          noPadding
           className="lg:col-span-2"
           title="Recent Incidents"
           subtitle="Latest correlated incidents in the selected project"
           action={
-            <Link to="/incidents" className="text-xs font-medium text-indigo-600 hover:text-indigo-500">
+            <Link to="/incidents" className="text-xs font-medium text-purple-700 hover:text-purple-900">
               View all
             </Link>
           }
         >
           {incStatus === 'loading' && incidents.length === 0 ? (
-            <p className="text-xs text-zinc-500">Loading incidents...</p>
+            <div className="p-5 text-xs text-zinc-500">Loading incidents...</div>
           ) : incidents.length === 0 ? (
-            <p className="text-xs text-zinc-500">No incidents recorded for this project yet.</p>
+            <div className="p-5 text-xs text-zinc-500">No incidents recorded for this project yet.</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-zinc-200 text-zinc-500">
-                    <th className="pb-2 font-medium">Incident</th>
-                    <th className="pb-2 font-medium">Severity</th>
-                    <th className="pb-2 font-medium">Status</th>
-                    <th className="pb-2 font-medium">Count</th>
-                    <th className="pb-2 font-medium">Last Seen</th>
+                  <tr className="border-b border-zinc-200 bg-[#FAF9F6]/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                    <th className="py-2.5 pl-5 pr-3">Incident</th>
+                    <th className="py-2.5 px-3">Severity</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Count</th>
+                    <th className="py-2.5 pl-3 pr-5">Last Seen</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {incidents.slice(0, 6).map((inc) => (
-                    <tr key={inc.incidentId} className="hover:bg-zinc-50">
-                      <td className="py-2.5 pr-3">
+                    <tr key={inc.incidentId} className="hover:bg-zinc-50/90 transition-colors">
+                      <td className="py-3 pl-5 pr-3">
                         <Link
                           to={`/incidents/${inc.incidentId}`}
-                          className="font-medium text-zinc-900 hover:text-indigo-600"
+                          className="font-medium text-zinc-900 hover:text-purple-700 transition-colors"
                         >
                           {inc.title || inc.fingerprint || inc.incidentId}
                         </Link>
-                        <div className="font-mono text-[11px] text-zinc-400">{inc.incidentId.slice(0, 8)}</div>
+                        <div className="font-mono text-[11px] text-zinc-400 mt-0.5">{inc.incidentId.slice(0, 8)}</div>
                       </td>
-                      <td className="py-2.5 pr-3"><StatusBadge value={inc.severity} /></td>
-                      <td className="py-2.5 pr-3"><StatusBadge value={inc.status} /></td>
-                      <td className="py-2.5 pr-3 font-mono text-zinc-700">{inc.occurrenceCount || 1}</td>
-                      <td className="py-2.5 text-zinc-500">{formatTimestamp(inc.lastSeenAt || inc.updatedAt)}</td>
+                      <td className="py-3 px-3"><StatusBadge value={inc.severity} /></td>
+                      <td className="py-3 px-3"><StatusBadge value={inc.status} /></td>
+                      <td className="py-3 px-3 font-mono tabular-nums text-zinc-700">{inc.occurrenceCount || 1}</td>
+                      <td className="py-3 pl-3 pr-5 text-zinc-500 tabular-nums whitespace-nowrap">
+                        {formatTimestamp(inc.lastSeenAt || inc.updatedAt)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -192,12 +195,12 @@ export function OverviewPage() {
             {services.length === 0 ? (
               <p className="text-xs text-zinc-500">No service telemetry observed yet.</p>
             ) : (
-              <ul className="space-y-2.5 text-xs">
+              <ul className="divide-y divide-zinc-100 -my-1 text-xs">
                 {services.map((svc) => (
-                  <li key={svc.service} className="flex items-center justify-between">
-                    <div>
-                      <div className="font-medium text-zinc-800">{svc.service}</div>
-                      <div className="text-[11px] text-zinc-500">{svc.logs} recent logs</div>
+                  <li key={svc.service} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-800 truncate">{svc.service}</div>
+                      <div className="text-[11px] text-zinc-400 tabular-nums">{svc.logs} recent logs</div>
                     </div>
                     <StatusBadge
                       value={svc.activeIncidents > 0 ? 'degraded' : 'healthy'}
@@ -210,18 +213,18 @@ export function OverviewPage() {
           </Card>
 
           <Card title="Source &amp; Backend Health" subtitle="Heartbeat freshness &amp; infrastructure">
-            <dl className="space-y-2 text-xs">
-              <div className="flex justify-between">
+            <dl className="divide-y divide-zinc-100 -my-1 text-xs">
+              <div className="py-2.5 flex items-center justify-between">
                 <dt className="text-zinc-500">Backend API</dt>
                 <dd><StatusBadge value={health.data?.status || 'unavailable'} /></dd>
               </div>
-              <div className="flex justify-between">
+              <div className="py-2.5 flex items-center justify-between">
                 <dt className="text-zinc-500">SQS Log Queue</dt>
                 <dd><StatusBadge value={health.data?.subsystems?.sqsLogQueue} /></dd>
               </div>
-              <div className="flex justify-between">
+              <div className="py-2.5 flex items-center justify-between">
                 <dt className="text-zinc-500">Reported Agents</dt>
-                <dd className="font-mono text-zinc-700">{agents.length}</dd>
+                <dd className="font-mono tabular-nums text-zinc-700">{agents.length}</dd>
               </div>
             </dl>
           </Card>

@@ -1,1 +1,23 @@
 @import "tailwindcss";
+
+:root {
+  --bdv-bg: #FAF9F6;
+  --bdv-surface: #FFFFFF;
+  --bdv-surface-muted: #F5F4F0;
+  --bdv-border: #E4E4E7;
+  --bdv-text: #18181B;
+  --bdv-text-muted: #71717A;
+  --bdv-accent: #6D28D9;
+  --bdv-accent-hover: #5B21B6;
+  --bdv-accent-soft: #F5F3FF;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bdv-bg);
+    color: var(--bdv-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}

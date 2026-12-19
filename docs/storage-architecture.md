@@ -1,8 +1,8 @@
-# Bug Time Machine — Dual Storage Architecture
+# Bug_DejaVu — Dual Storage Architecture
 
 ## 1. Overview
 
-Bug Time Machine supports two interchangeable storage providers configured via `STORAGE_PROVIDER`:
+Bug_DejaVu supports two interchangeable storage providers configured via `STORAGE_PROVIDER`:
 
 | Provider | Metadata & Records | Evidence Bundles | Local Queue | Target Environment |
 | --- | --- | --- | --- | --- |

@@ -1,4 +1,4 @@
-# Bug Time Machine — End-to-End Acceptance Test Procedure
+# Bug_DejaVu — End-to-End Acceptance Test Procedure
 
 ## Local Integration Path (Simulated SQS / DynamoDB / S3 + Real Ollama)
 

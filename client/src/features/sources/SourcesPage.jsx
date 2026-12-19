@@ -90,18 +90,18 @@ export function SourcesPage() {
               subtitle={def.description}
               action={<StatusBadge value={state.status} />}
             >
-              <dl className="space-y-2 text-xs">
-                <div className="flex justify-between">
+              <dl className="divide-y divide-zinc-100 -my-1 text-xs">
+                <div className="py-2 flex items-center justify-between gap-2">
                   <dt className="text-zinc-500">Project</dt>
-                  <dd className="font-mono text-zinc-700">{selectedProjectId || '—'}</dd>
+                  <dd className="font-mono text-[11px] text-zinc-700 truncate">{selectedProjectId || '—'}</dd>
                 </div>
-                <div className="flex justify-between">
+                <div className="py-2 flex items-center justify-between gap-2">
                   <dt className="text-zinc-500">Last Heartbeat</dt>
-                  <dd className="text-zinc-700">{formatTimestamp(state.lastHeartbeat)}</dd>
+                  <dd className="text-zinc-700 tabular-nums">{formatTimestamp(state.lastHeartbeat)}</dd>
                 </div>
-                <div className="flex justify-between">
+                <div className="py-2 flex items-center justify-between gap-2">
                   <dt className="text-zinc-500">Last Event Received</dt>
-                  <dd className="text-zinc-700">{formatTimestamp(state.lastEvent)}</dd>
+                  <dd className="text-zinc-700 tabular-nums">{formatTimestamp(state.lastEvent)}</dd>
                 </div>
               </dl>
             </Card>

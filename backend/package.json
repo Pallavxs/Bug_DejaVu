@@ -2,7 +2,7 @@
   "name": "@btm/backend",
   "version": "0.1.0",
   "private": true,
-  "description": "Bug Time Machine AWS Lambda backend",
+  "description": "Bug_DejaVu AWS Lambda backend",
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env src/localServer.js",

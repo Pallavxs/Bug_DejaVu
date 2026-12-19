@@ -60,6 +60,85 @@ async function ensureLocalProject(projectId) {
 
 await ensureLocalProject('default-project');
 
+async function runLocalAiInvestigation(job) {
+  const [
+    { processAnalysisJob },
+    { OllamaProvider },
+    { createContextRetriever },
+    { createBackendClient },
+    { loadAiWorkerConfig }
+  ] = await Promise.all([
+    import('../../ai-worker/src/index.js'),
+    import('../../ai-worker/src/providers/ollamaProvider.js'),
+    import('../../ai-worker/src/context/contextRetriever.js'),
+    import('../../ai-worker/src/transport/backendClient.js'),
+    import('../../ai-worker/src/config/env.js')
+  ]);
+
+  const workerConfig = loadAiWorkerConfig({
+    ...process.env,
+    BTM_BACKEND_URL: `http://127.0.0.1:${config.port}`,
+    BTM_WORKER_API_KEY: config.workerApiKey,
+    OLLAMA_BASE_URL: config.ollamaBaseUrl,
+    OLLAMA_MODEL: config.ollamaModel
+  });
+
+  const provider = new OllamaProvider({
+    baseUrl: workerConfig.ollamaBaseUrl,
+    model: workerConfig.ollamaModel,
+    connectTimeoutMs: workerConfig.connectTimeoutMs,
+    requestTimeoutMs: workerConfig.requestTimeoutMs,
+    maxRetries: workerConfig.maxRetries
+  });
+
+  const backendClient = createBackendClient({
+    backendUrl: workerConfig.backendUrl,
+    workerApiKey: workerConfig.workerApiKey
+  });
+
+  const contextRetriever = createContextRetriever({
+    backendClient,
+    maxLogs: workerConfig.contextMaxLogs,
+    windowMinutes: workerConfig.contextWindowMinutes,
+    logger
+  });
+
+  return processAnalysisJob(job, {
+    provider,
+    contextRetriever,
+    backendClient,
+    logger
+  });
+}
+
+let aiDrainRunning = false;
+async function drainLocalAiQueue() {
+  if (aiDrainRunning || !config.ollamaEnabled || process.env.ENABLE_LOCAL_AI_WORKER === 'false') {
+    return;
+  }
+  aiDrainRunning = true;
+  try {
+    while (memoryAiQueue.length > 0) {
+      const item = memoryAiQueue.shift();
+      const job = item?.payload;
+      if (!job?.incident?.incidentId) continue;
+      try {
+        await runLocalAiInvestigation(job);
+        logger.info('Local AI worker completed incident investigation', {
+          incidentId: job.incident.incidentId
+        });
+      } catch (err) {
+        logger.warn('Local AI worker investigation failed', {
+          incidentId: job.incident.incidentId,
+          message: err.message
+        });
+      }
+    }
+  } finally {
+    aiDrainRunning = false;
+  }
+}
+
 async function drainLocalLogQueue() {
   if (typeof dataRepository.claimPendingLocalJobs !== 'function') return;
   const jobs = dataRepository.claimPendingLocalJobs('log_ingestion', 25);
@@ -77,6 +156,14 @@ async function drainLocalLogQueue() {
       dataRepository.failLocalJob(job.id, err.message);
       logger.error('Local SQLite queue job failed', { jobId: job.id, message: err.message });
     }
+  }
+
+  if (memoryAiQueue.length > 0) {
+    setImmediate(() => {
+      drainLocalAiQueue().catch((err) =>
+        logger.warn('Local AI queue drain error', { message: err.message })
+      );
+    });
   }
 }
 
@@ -138,6 +225,7 @@ const server = http.createServer(async (req, res) => {
   const projectIncidentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/incidents$/);
   const projectAgentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/agents$/);
   const incidentDetailMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)$/);
+  const incidentAnalyzeMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)\/analyze$/);
   const publicAnalysisMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)\/analysis-results$/);
   const internalAnalysisMatch = url.pathname.match(
     /^\/v1\/internal\/incidents\/([^/]+)\/analysis-results$/
@@ -189,6 +277,42 @@ const server = http.createServer(async (req, res) => {
   } else if (req.method === 'GET' && incidentDetailMatch) {
     lambdaEvent.pathParameters = { incidentId: decodeURIComponent(incidentDetailMatch[1]) };
     result = await queryIncidentsHandler(lambdaEvent);
+  } else if (req.method === 'POST' && incidentAnalyzeMatch) {
+    const targetIncidentId = decodeURIComponent(incidentAnalyzeMatch[1]);
+    const incident = await dataRepository.getIncidentById('', targetIncidentId);
+    if (!incident) {
+      result = jsonResponse(404, {
+        error: { code: 'NOT_FOUND', message: `Incident "${targetIncidentId}" not found` }
+      });
+    } else if (!config.ollamaEnabled) {
+      result = jsonResponse(503, {
+        error: { code: 'OLLAMA_DISABLED', message: 'Local Ollama investigation is disabled' }
+      });
+    } else {
+      try {
+        const analysis = await runLocalAiInvestigation({
+          incident,
+          projectId: incident.projectId
+        });
+        const results = await dataRepository.getAnalysisResultsByIncidentId('', targetIncidentId);
+        result = jsonResponse(200, {
+          incidentId: targetIncidentId,
+          latest: results?.[0] || analysis,
+          results: results?.length ? results : [analysis]
+        });
+      } catch (err) {
+        logger.warn('On-demand local AI investigation failed', {
+          incidentId: targetIncidentId,
+          message: err.message
+        });
+        result = jsonResponse(502, {
+          error: {
+            code: 'AI_INVESTIGATION_FAILED',
+            message: err.message || 'Ollama investigation failed'
+          }
+        });
+      }
+    }
   } else if (req.method === 'GET' && publicAnalysisMatch) {
     lambdaEvent.pathParameters = { incidentId: decodeURIComponent(publicAnalysisMatch[1]) };
     result = await analysisResultsHandler(lambdaEvent);

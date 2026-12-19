@@ -1,9 +1,17 @@
 import { Card } from '../../components/Card.jsx';
 import { StatusBadge } from '../../components/StatusBadge.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { CopyButton } from '../../components/CopyButton.jsx';
 import { formatTimestamp } from '../../utils/formatters.js';
 
-export function AnalysisResultPanel({ analysis, status, error }) {
+export function AnalysisResultPanel({
+  analysis,
+  status,
+  error,
+  runningStatus,
+  runningError,
+  onRunAnalysis
+}) {
   if (status === 'loading') {
     return (
       <Card title="AI Investigation">
@@ -18,12 +26,32 @@ export function AnalysisResultPanel({ analysis, status, error }) {
 
   if (!analysis) {
     return (
-      <Card title="AI Investigation" subtitle="No persisted analysis result available yet">
-        <p className="text-xs text-zinc-500">
-          Analysis unavailable. The AI worker will submit structured results once it completes
-          investigation for this incident.
-        </p>
-      </Card>
+      <div className="space-y-4">
+        {runningError && (
+          <StateBanner type="error" title="AI Investigation Failed" message={runningError} />
+        )}
+        <Card
+          title="AI Investigation"
+          subtitle="No persisted analysis result available yet"
+          action={
+            onRunAnalysis && (
+              <button
+                type="button"
+                disabled={runningStatus === 'loading'}
+                onClick={onRunAnalysis}
+                className="rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-600 disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                {runningStatus === 'loading' ? 'Investigating with Ollama...' : 'Run AI Investigation'}
+              </button>
+            )
+          }
+        >
+          <p className="text-xs text-zinc-500">
+            Analysis unavailable. Click <strong>Run AI Investigation</strong> to analyze this incident
+            with local Ollama, or wait for the AI worker to submit structured results.
+          </p>
+        </Card>
+      </div>
     );
   }
 
@@ -52,7 +80,7 @@ export function AnalysisResultPanel({ analysis, status, error }) {
         }
       >
         <div className="space-y-2 text-xs">
-          <div className="font-medium text-zinc-900">{analysis.probableRootCause?.statement}</div>
+          <div className="font-semibold text-zinc-900">{analysis.probableRootCause?.statement}</div>
           {analysis.probableRootCause?.reasoning && (
             <p className="text-zinc-600 leading-relaxed">{analysis.probableRootCause.reasoning}</p>
           )}
@@ -66,12 +94,15 @@ export function AnalysisResultPanel({ analysis, status, error }) {
           ) : (
             <ul className="space-y-2 text-xs">
               {analysis.evidence.map((ev) => (
-                <li key={ev.eventId} className="rounded border border-zinc-200 bg-zinc-50 p-2">
-                  <div className="font-mono text-[11px] font-semibold text-indigo-700">
-                    {ev.eventId}
+                <li key={ev.eventId} className="rounded-lg border border-zinc-200/80 bg-[#FAF9F6] p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-semibold text-purple-800 truncate">
+                      {ev.eventId}
+                    </span>
+                    <CopyButton text={ev.eventId} label="Copy" />
                   </div>
                   {ev.excerpt && (
-                    <div className="mt-1 font-mono text-[11px] text-zinc-700 break-words">
+                    <div className="mt-1.5 font-mono text-[11px] text-zinc-700 break-words">
                       {ev.excerpt}
                     </div>
                   )}
@@ -85,7 +116,7 @@ export function AnalysisResultPanel({ analysis, status, error }) {
           {!analysis.suggestedFixes || analysis.suggestedFixes.length === 0 ? (
             <p className="text-xs text-zinc-500">No suggested fixes provided.</p>
           ) : (
-            <ul className="list-disc pl-4 space-y-1.5 text-xs text-zinc-700">
+            <ul className="list-disc pl-4 space-y-1.5 text-xs text-zinc-700 leading-relaxed">
               {analysis.suggestedFixes.map((fix, idx) => (
                 <li key={idx}>{fix}</li>
               ))}
@@ -103,7 +134,7 @@ export function AnalysisResultPanel({ analysis, status, error }) {
               {analysis.relatedServices.map((svc) => (
                 <span
                   key={svc}
-                  className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-xs text-zinc-700"
+                  className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-xs text-zinc-700"
                 >
                   {svc}
                 </span>
@@ -116,7 +147,7 @@ export function AnalysisResultPanel({ analysis, status, error }) {
           {!analysis.limitations || analysis.limitations.length === 0 ? (
             <p className="text-xs text-zinc-500">No limitations reported.</p>
           ) : (
-            <ul className="list-disc pl-4 space-y-1 text-xs text-zinc-600">
+            <ul className="list-disc pl-4 space-y-1 text-xs text-zinc-600 leading-relaxed">
               {analysis.limitations.map((lim, idx) => (
                 <li key={idx}>{lim}</li>
               ))}

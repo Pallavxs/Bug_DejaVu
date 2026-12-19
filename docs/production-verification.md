@@ -1,4 +1,4 @@
-# Bug Time Machine — Production End-to-End Verification Guide
+# Bug_DejaVu — Production End-to-End Verification Guide
 
 ## Local vs Cloud Architecture Distinction
 

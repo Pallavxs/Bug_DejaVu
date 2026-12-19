@@ -1,4 +1,4 @@
-# Bug Time Machine — Troubleshooting Guide (Windows PowerShell)
+# Bug_DejaVu — Troubleshooting Guide (Windows PowerShell)
 
 ## 1. Docker Engine Connection Failure
 **Symptom**: `ENOENT //./pipe/docker_engine` or `500 Internal Server Error` from `dockerDesktopLinuxEngine`.

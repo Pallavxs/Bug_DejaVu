@@ -4,8 +4,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Card } from '../../components/Card.jsx';
 import { StatusBadge } from '../../components/StatusBadge.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
+import { CopyButton } from '../../components/CopyButton.jsx';
 import { loadIncidentDetail } from './incidentsSlice.js';
-import { loadIncidentAnalysis } from '../investigations/investigationsSlice.js';
+import { loadIncidentAnalysis, runIncidentAnalysis } from '../investigations/investigationsSlice.js';
 import { AnalysisResultPanel } from '../investigations/AnalysisResultPanel.jsx';
 import { formatTimestamp } from '../../utils/formatters.js';
 
@@ -13,7 +14,7 @@ export function IncidentDetailPage() {
   const { incidentId } = useParams();
   const dispatch = useDispatch();
   const { selectedIncident, detailStatus, detailError } = useSelector((state) => state.incidents);
-  const { byIncidentId, status: analysisStatus, error: analysisError } = useSelector(
+  const { byIncidentId, status: analysisStatus, error: analysisError, runningStatus, runningError } = useSelector(
     (state) => state.investigations
   );
 
@@ -41,44 +42,52 @@ export function IncidentDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <Link to="/incidents" className="text-xs text-indigo-600 hover:text-indigo-500">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Link to="/incidents" className="text-xs font-medium text-purple-700 hover:text-purple-900">
             ← Back to Incidents
           </Link>
-          <h2 className="mt-1 text-lg font-semibold text-zinc-900">{selectedIncident.title}</h2>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-            <span className="font-mono">{selectedIncident.incidentId}</span>
+          <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-zinc-900">
+            {selectedIncident.title}
+          </h2>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+            <span className="font-mono text-[11px]">{selectedIncident.incidentId}</span>
+            <CopyButton text={selectedIncident.incidentId} label="Copy ID" />
             <span>·</span>
-            <span>Service: {selectedIncident.service}</span>
+            <span>Service: <strong className="font-medium text-zinc-700">{selectedIncident.service}</strong></span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <StatusBadge value={selectedIncident.severity} />
           <StatusBadge value={selectedIncident.status} />
           <StatusBadge value={selectedIncident.aiJobStatus || 'unavailable'} />
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card title="Occurrences">
-          <div className="text-xl font-semibold text-zinc-900">
+          <div className="text-2xl font-semibold text-zinc-900 tabular-nums">
             {selectedIncident.occurrenceCount || 1}
           </div>
         </Card>
         <Card title="First Seen">
-          <div className="text-xs text-zinc-700">
+          <div className="text-xs font-mono tabular-nums text-zinc-700">
             {formatTimestamp(selectedIncident.firstSeenAt || selectedIncident.createdAt)}
           </div>
         </Card>
         <Card title="Last Seen">
-          <div className="text-xs text-zinc-700">
+          <div className="text-xs font-mono tabular-nums text-zinc-700">
             {formatTimestamp(selectedIncident.lastSeenAt || selectedIncident.updatedAt)}
           </div>
         </Card>
         <Card title="Fingerprint">
-          <div className="font-mono text-xs text-zinc-700">
-            {selectedIncident.fingerprint || '—'}
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-xs text-zinc-700 truncate">
+              {selectedIncident.fingerprint || '—'}
+            </span>
+            {selectedIncident.fingerprint && (
+              <CopyButton text={selectedIncident.fingerprint} label="Copy" />
+            )}
           </div>
         </Card>
       </div>
@@ -88,7 +97,7 @@ export function IncidentDetailPage() {
           {selectedIncident.correlation?.signalsSummary?.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {selectedIncident.correlation.signalsSummary.map((sig) => (
-                <span key={sig} className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-xs text-zinc-700">
+                <span key={sig} className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-[11px] text-zinc-700">
                   {sig}
                 </span>
               ))}
@@ -102,7 +111,7 @@ export function IncidentDetailPage() {
           {selectedIncident.relatedEventIds?.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {selectedIncident.relatedEventIds.map((id) => (
-                <span key={id} className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-700">
+                <span key={id} className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-[11px] text-zinc-700">
                   {id}
                 </span>
               ))}
@@ -117,6 +126,9 @@ export function IncidentDetailPage() {
         analysis={latestAnalysis}
         status={analysisStatus}
         error={analysisError}
+        runningStatus={runningStatus}
+        runningError={runningError}
+        onRunAnalysis={() => dispatch(runIncidentAnalysis(incidentId))}
       />
     </div>
   );

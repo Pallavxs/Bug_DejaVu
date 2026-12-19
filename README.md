@@ -1,12 +1,12 @@
-# Bug Time Machine (BTM)
+# Bug_DejaVu
 
-**Bug Time Machine (BTM)** is a local-first, AI-powered real-time log monitoring, incident detection, and root-cause investigation platform built with JavaScript (ES Modules).
+**Bug_DejaVu** is a local-first, AI-powered real-time log monitoring, incident detection, and root-cause investigation platform built with JavaScript (ES Modules).
 
 ---
 
 ## 1. Project Overview
 
-Bug Time Machine collects application and infrastructure logs from **Docker containers** and **Railway deployments**, redacts sensitive credentials before transmission, normalizes events into a unified contract, deduplicates repeated errors into correlated incidents, investigates incidents using **local Ollama (`qwen2.5-coder:3b`)**, and presents evidence-backed hypotheses in a **React + Redux Toolkit** observability dashboard.
+Bug_DejaVu collects application and infrastructure logs from **Docker containers** and **Railway deployments**, redacts sensitive credentials before transmission, normalizes events into a unified contract, deduplicates repeated errors into correlated incidents, investigates incidents using **local Ollama (`qwen2.5-coder:3b`)**, and presents evidence-backed hypotheses in a **React + Redux Toolkit** observability dashboard.
 
 ---
 

@@ -61,23 +61,25 @@ export async function startAgent(env = process.env, deps = {}) {
 
   transport.start();
 
-  for (const connector of connectors) {
-    try {
-      await connector.connect();
-      await connector.start((rawRecord) => {
-        const normalized = normalizeAgentLog(rawRecord, config);
-        transport.enqueue(normalized);
-      });
-    } catch (err) {
-      logger.warn('Connector failed to start; agent continues with remaining connectors', {
-        source: connector.source,
-        message: err.message
-      });
-      if (typeof connector.scheduleReconnect === 'function') {
-        connector.scheduleReconnect(1);
+  await Promise.allSettled(
+    connectors.map(async (connector) => {
+      try {
+        await connector.connect();
+        await connector.start((rawRecord) => {
+          const normalized = normalizeAgentLog(rawRecord, config);
+          transport.enqueue(normalized);
+        });
+      } catch (err) {
+        logger.warn('Connector failed to start; agent continues with remaining connectors', {
+          source: connector.source,
+          message: err.message
+        });
+        if (typeof connector.scheduleReconnect === 'function') {
+          connector.scheduleReconnect(1);
+        }
       }
-    }
-  }
+    })
+  );
 
   heartbeat.start();
 

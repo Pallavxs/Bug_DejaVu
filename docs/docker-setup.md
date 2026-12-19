@@ -1,4 +1,4 @@
-# Bug Time Machine — Docker Setup & Verification
+# Bug_DejaVu — Docker Setup & Verification
 
 ## 1. Requirements
 - **Docker Desktop for Windows** running the **Linux Engine** (WSL2).

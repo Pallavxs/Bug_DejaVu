@@ -2,7 +2,7 @@
   "name": "@btm/ai-worker",
   "version": "0.1.0",
   "private": true,
-  "description": "Bug Time Machine AI incident analysis worker",
+  "description": "Bug_DejaVu AI incident analysis worker",
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env src/index.js",

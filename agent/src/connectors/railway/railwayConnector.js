@@ -53,6 +53,8 @@ export class RailwayConnector extends BaseConnector {
 
     this.pollTimer = null;
     this.stopped = false;
+    this.pollingInFlight = false;
+    this.requestTimeoutMs = 10000;
     this.lastError = null;
     this.lastCollectionAt = null;
     this.checkpoint = this.loadCheckpoint();
@@ -93,6 +95,8 @@ export class RailwayConnector extends BaseConnector {
 
     let lastError;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
       try {
         const response = await this.fetch(this.graphqlUrl, {
           method: 'POST',
@@ -100,6 +104,7 @@ export class RailwayConnector extends BaseConnector {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${this.apiToken}`
           },
+          signal: controller.signal,
           body: JSON.stringify({ query, variables })
         });
 
@@ -133,11 +138,15 @@ export class RailwayConnector extends BaseConnector {
 
         return payload.data;
       } catch (err) {
-        lastError = err;
-        if (!err.retryable || attempt >= this.maxRetries) break;
+        lastError = err?.name === 'AbortError'
+          ? Object.assign(new Error(`Railway request timed out after ${this.requestTimeoutMs}ms`), { retryable: true })
+          : err;
+        if (!lastError.retryable || attempt >= this.maxRetries) break;
         const jitter = Math.floor(Math.random() * 200);
-        const delayMs = err.retryDelayMs || this.retryBaseDelayMs * 2 ** attempt + jitter;
+        const delayMs = lastError.retryDelayMs || this.retryBaseDelayMs * 2 ** attempt + jitter;
         await new Promise((resolve) => setTimeout(resolve, delayMs));
+      } finally {
+        clearTimeout(timer);
       }
     }
 
@@ -173,6 +182,16 @@ export class RailwayConnector extends BaseConnector {
   }
 
   async pollLogs(onLog) {
+    if (this.pollingInFlight) return 0;
+    this.pollingInFlight = true;
+    try {
+      return await this._pollLogsInner(onLog);
+    } finally {
+      this.pollingInFlight = false;
+    }
+  }
+
+  async _pollLogsInner(onLog) {
     const query = `
       query FetchDeploymentLogs($projectId: String!, $serviceId: String!, $environmentId: String) {
         deployments(

@@ -100,10 +100,24 @@ export class DockerConnector extends BaseConnector {
   }
 
   async connect() {
-    await this.docker.ping();
-    this.connected = true;
-    this.lastError = null;
-    this.logger.info('Connected to local Docker daemon', { socketPath: this.socketPath });
+    let timer;
+    try {
+      await Promise.race([
+        this.docker.ping(),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Docker daemon ping timed out after 5000ms')), 5000);
+        })
+      ]);
+      this.connected = true;
+      this.lastError = null;
+      this.logger.info('Connected to local Docker daemon', { socketPath: this.socketPath });
+    } catch (err) {
+      this.connected = false;
+      this.lastError = err.message;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async attachContainer(info) {

@@ -2,7 +2,7 @@
   "name": "@btm/agent",
   "version": "0.1.0",
   "private": true,
-  "description": "Bug Time Machine log collector agent",
+  "description": "Bug_DejaVu log collector agent",
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env src/index.js",
