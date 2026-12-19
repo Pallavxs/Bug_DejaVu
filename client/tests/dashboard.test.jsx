@@ -293,4 +293,64 @@ describe('Phase 4: Frontend Dashboard & Live System Integration', () => {
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(calls, countBeforeUnmount);
   });
+
+  it('switches light, dark, and system themes, persists to localStorage, and syncs top bar with Settings', async () => {
+    window.localStorage.removeItem('bdv-theme');
+    let darkMatches = false;
+    const listeners = new Set();
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({
+      matches: query === '(prefers-color-scheme: dark)' ? darkMatches : false,
+      media: query,
+      addEventListener: (_event, cb) => listeners.add(cb),
+      removeEventListener: (_event, cb) => listeners.delete(cb)
+    });
+
+    try {
+      const fetchMock = createFetchMock({
+        'GET /v1/health': { body: { status: 'ok', service: 'btm-backend', environment: 'development', subsystems: {} } },
+        'GET /v1/projects': { body: { projects: [], count: 0 } }
+      });
+
+      renderApp(['/settings'], fetchMock);
+
+      // Default is system -> light
+      assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
+
+      // Live OS change to dark while in system mode
+      darkMatches = true;
+      for (const cb of listeners) cb({ matches: true });
+      await waitFor(() => {
+        assert.equal(document.documentElement.getAttribute('data-theme'), 'dark');
+      });
+
+      // Switch via top-bar ThemeToggle to Light
+      const toggle = screen.getByRole('button', { name: /Switch theme/i });
+      fireEvent.click(toggle);
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Light' }));
+
+      await waitFor(() => {
+        assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
+        assert.equal(window.localStorage.getItem('bdv-theme'), 'light');
+      });
+
+      // Sync check on Settings radiogroup
+      const lightRadio = screen.getByRole('radio', { name: 'Light' });
+      assert.equal(lightRadio.getAttribute('aria-checked'), 'true');
+
+      // Switch via Settings radiogroup to Dark
+      fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+      await waitFor(() => {
+        assert.equal(document.documentElement.getAttribute('data-theme'), 'dark');
+        assert.equal(window.localStorage.getItem('bdv-theme'), 'dark');
+      });
+
+      // Top-bar toggle aria-label reflects Dark
+      assert.match(screen.getByRole('button', { name: /Switch theme/i }).getAttribute('aria-label'), /Dark/);
+    } finally {
+      window.matchMedia = originalMatchMedia;
+      window.localStorage.removeItem('bdv-theme');
+      document.documentElement.removeAttribute('data-theme');
+    }
+  });
 });

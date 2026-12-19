@@ -90,18 +90,18 @@ export function SourcesPage() {
               subtitle={def.description}
               action={<StatusBadge value={state.status} />}
             >
-              <dl className="divide-y divide-zinc-100 -my-1 text-xs">
+              <dl className="divide-y divide-[var(--bdv-border-subtle)] -my-1 text-xs">
                 <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-zinc-500">Project</dt>
-                  <dd className="font-mono text-[11px] text-zinc-700 truncate">{selectedProjectId || '—'}</dd>
+                  <dt className="text-[var(--bdv-text-muted)]">Project</dt>
+                  <dd className="font-mono text-[11px] text-[var(--bdv-text-secondary)] truncate">{selectedProjectId || '—'}</dd>
                 </div>
                 <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-zinc-500">Last Heartbeat</dt>
-                  <dd className="text-zinc-700 tabular-nums">{formatTimestamp(state.lastHeartbeat)}</dd>
+                  <dt className="text-[var(--bdv-text-muted)]">Last Heartbeat</dt>
+                  <dd className="text-[var(--bdv-text-secondary)] tabular-nums">{formatTimestamp(state.lastHeartbeat)}</dd>
                 </div>
                 <div className="py-2 flex items-center justify-between gap-2">
-                  <dt className="text-zinc-500">Last Event Received</dt>
-                  <dd className="text-zinc-700 tabular-nums">{formatTimestamp(state.lastEvent)}</dd>
+                  <dt className="text-[var(--bdv-text-muted)]">Last Event Received</dt>
+                  <dd className="text-[var(--bdv-text-secondary)] tabular-nums">{formatTimestamp(state.lastEvent)}</dd>
                 </div>
               </dl>
             </Card>

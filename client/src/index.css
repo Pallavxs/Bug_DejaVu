@@ -1,15 +1,205 @@
 @import "tailwindcss";
 
 :root {
-  --bdv-bg: #FAF9F6;
+  color-scheme: light dark;
+
+  /* Surfaces & Backgrounds */
+  --bdv-bg: #F8F8F7;
   --bdv-surface: #FFFFFF;
   --bdv-surface-muted: #F5F4F0;
+  --bdv-surface-hover: #F4F4F5;
+  --bdv-sidebar-bg: #FFFFFF;
+  --bdv-header-bg: rgba(255, 255, 255, 0.95);
+  --bdv-table-header-bg: #F8F8F7;
+  --bdv-input-bg: #FFFFFF;
+  --bdv-input-muted-bg: #FAF9F6;
+  --bdv-input-active-bg: #F5F3FF;
+  --bdv-code-bg: #F4F4F5;
+  --bdv-overlay-bg: rgba(9, 9, 11, 0.35);
+
+  /* Borders */
   --bdv-border: #E4E4E7;
+  --bdv-border-subtle: #F4F4F5;
+  --bdv-input-border: #D4D4D8;
+  --bdv-input-active-border: #C4B5FD;
+
+  /* Typography */
   --bdv-text: #18181B;
-  --bdv-text-muted: #71717A;
+  --bdv-text-secondary: #3F3F46;
+  --bdv-text-muted: #52525B;
+  --bdv-text-subtle: #63636B;
+  --bdv-placeholder: #63636B;
+
+  /* Accent & Navigation */
   --bdv-accent: #6D28D9;
   --bdv-accent-hover: #5B21B6;
+  --bdv-accent-text: #6D28D9;
+  --bdv-accent-text-hover: #4C1D95;
   --bdv-accent-soft: #F5F3FF;
+  --bdv-accent-border: #DDD6FE;
+  --bdv-accent-contrast: #FFFFFF;
+  --bdv-nav-active-bg: #F5F3FF;
+  --bdv-nav-active-text: #5B21B6;
+  --bdv-nav-active-border: #DDD6FE;
+  --bdv-selection-bg: #F3E8FF;
+  --bdv-selection-text: #4C1D95;
+
+  /* Shadows */
+  --bdv-shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04);
+  --bdv-shadow-menu: 0 10px 25px -5px rgba(24, 24, 27, 0.1), 0 4px 10px -6px rgba(24, 24, 27, 0.06);
+
+  /* Brand Logo Container */
+  --bdv-logo-bg: #4B3957;
+  --bdv-logo-border: rgba(93, 72, 107, 0.7);
+
+  /* Status Badges */
+  --bdv-badge-success-bg: #ECFDF5;
+  --bdv-badge-success-text: #047857;
+  --bdv-badge-success-border: #A7F3D0;
+
+  --bdv-badge-accent-bg: #F5F3FF;
+  --bdv-badge-accent-text: #6D28D9;
+  --bdv-badge-accent-border: #DDD6FE;
+
+  --bdv-badge-info-bg: #F0F9FF;
+  --bdv-badge-info-text: #0369A1;
+  --bdv-badge-info-border: #BAE6FD;
+
+  --bdv-badge-warning-bg: #FFFBEB;
+  --bdv-badge-warning-text: #92400E;
+  --bdv-badge-warning-border: #FDE68A;
+
+  --bdv-badge-error-bg: #FFF1F2;
+  --bdv-badge-error-text: #BE123C;
+  --bdv-badge-error-border: #FECDD3;
+
+  --bdv-badge-critical-bg: #FEE2E2;
+  --bdv-badge-critical-text: #991B1B;
+  --bdv-badge-critical-border: #FCA5A5;
+
+  --bdv-badge-neutral-bg: #F4F4F5;
+  --bdv-badge-neutral-text: #52525B;
+  --bdv-badge-neutral-border: #E4E4E7;
+
+  /* State Banners */
+  --bdv-banner-error-bg: #FFF1F2;
+  --bdv-banner-error-text: #881337;
+  --bdv-banner-error-border: #FECDD3;
+
+  --bdv-banner-warning-bg: #FFFBEB;
+  --bdv-banner-warning-text: #78350F;
+  --bdv-banner-warning-border: #FDE68A;
+
+  --bdv-banner-empty-bg: #FFFFFF;
+  --bdv-banner-empty-text: #3F3F46;
+  --bdv-banner-empty-border: #E4E4E7;
+
+  --bdv-banner-info-bg: #F5F4F0;
+  --bdv-banner-info-text: #3F3F46;
+  --bdv-banner-info-border: #E4E4E7;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces & Backgrounds */
+  --bdv-bg: #111216;
+  --bdv-surface: #181A20;
+  --bdv-surface-muted: #1E2028;
+  --bdv-surface-hover: #232630;
+  --bdv-sidebar-bg: #16181D;
+  --bdv-header-bg: rgba(22, 24, 29, 0.92);
+  --bdv-table-header-bg: #1B1D24;
+  --bdv-input-bg: #14161B;
+  --bdv-input-muted-bg: #14161B;
+  --bdv-input-active-bg: rgba(139, 92, 246, 0.14);
+  --bdv-code-bg: #13151A;
+  --bdv-overlay-bg: rgba(0, 0, 0, 0.6);
+
+  /* Borders */
+  --bdv-border: #2A2D37;
+  --bdv-border-subtle: #22252E;
+  --bdv-input-border: #323643;
+  --bdv-input-active-border: #7C3AED;
+
+  /* Typography */
+  --bdv-text: #F4F4F6;
+  --bdv-text-secondary: #D4D4DC;
+  --bdv-text-muted: #A1A5B2;
+  --bdv-text-subtle: #9095A4;
+  --bdv-placeholder: #8D92A1;
+
+  /* Accent & Navigation */
+  --bdv-accent: #7C3AED;
+  --bdv-accent-hover: #6D28D9;
+  --bdv-accent-text: #C4B5FD;
+  --bdv-accent-text-hover: #DDD6FE;
+  --bdv-accent-soft: rgba(139, 92, 246, 0.16);
+  --bdv-accent-border: rgba(167, 139, 250, 0.35);
+  --bdv-accent-contrast: #FFFFFF;
+  --bdv-nav-active-bg: rgba(139, 92, 246, 0.16);
+  --bdv-nav-active-text: #DDD6FE;
+  --bdv-nav-active-border: rgba(167, 139, 250, 0.32);
+  --bdv-selection-bg: rgba(139, 92, 246, 0.35);
+  --bdv-selection-text: #F5F3FF;
+
+  /* Shadows */
+  --bdv-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --bdv-shadow-menu: 0 12px 28px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+
+  /* Brand Logo Container */
+  --bdv-logo-bg: #3B2D45;
+  --bdv-logo-border: rgba(167, 139, 250, 0.25);
+
+  /* Status Badges */
+  --bdv-badge-success-bg: rgba(16, 185, 129, 0.14);
+  --bdv-badge-success-text: #6EE7B7;
+  --bdv-badge-success-border: rgba(52, 211, 153, 0.3);
+
+  --bdv-badge-accent-bg: rgba(139, 92, 246, 0.16);
+  --bdv-badge-accent-text: #C4B5FD;
+  --bdv-badge-accent-border: rgba(167, 139, 250, 0.32);
+
+  --bdv-badge-info-bg: rgba(14, 165, 233, 0.15);
+  --bdv-badge-info-text: #7DD3FC;
+  --bdv-badge-info-border: rgba(56, 189, 248, 0.3);
+
+  --bdv-badge-warning-bg: rgba(245, 158, 11, 0.15);
+  --bdv-badge-warning-text: #FCD34D;
+  --bdv-badge-warning-border: rgba(251, 191, 36, 0.3);
+
+  --bdv-badge-error-bg: rgba(244, 63, 94, 0.16);
+  --bdv-badge-error-text: #FDA4AF;
+  --bdv-badge-error-border: rgba(251, 113, 133, 0.32);
+
+  --bdv-badge-critical-bg: rgba(239, 68, 68, 0.22);
+  --bdv-badge-critical-text: #FCA5A5;
+  --bdv-badge-critical-border: rgba(248, 113, 113, 0.4);
+
+  --bdv-badge-neutral-bg: #232630;
+  --bdv-badge-neutral-text: #C2C6D1;
+  --bdv-badge-neutral-border: #343846;
+
+  /* State Banners */
+  --bdv-banner-error-bg: rgba(244, 63, 94, 0.12);
+  --bdv-banner-error-text: #FECDD3;
+  --bdv-banner-error-border: rgba(251, 113, 133, 0.3);
+
+  --bdv-banner-warning-bg: rgba(245, 158, 11, 0.12);
+  --bdv-banner-warning-text: #FDE68A;
+  --bdv-banner-warning-border: rgba(251, 191, 36, 0.3);
+
+  --bdv-banner-empty-bg: #181A20;
+  --bdv-banner-empty-text: #D4D4DC;
+  --bdv-banner-empty-border: #2A2D37;
+
+  --bdv-banner-info-bg: #1E2028;
+  --bdv-banner-info-text: #D4D4DC;
+  --bdv-banner-info-border: #2A2D37;
 }
 
 @layer base {
@@ -19,5 +209,25 @@
     color: var(--bdv-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--bdv-selection-bg);
+    color: var(--bdv-selection-text);
+  }
+}
+
+html[data-theme-transition],
+html[data-theme-transition] * {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow !important;
+  transition-duration: 150ms !important;
+  transition-timing-function: ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-transition],
+  html[data-theme-transition] * {
+    transition-duration: 0ms !important;
+    transition-property: none !important;
   }
 }

@@ -5,8 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <title>Bug_DejaVu | Observability</title>
+    <script>
+      (function () {
+        var mode = 'system';
+        try {
+          var saved = localStorage.getItem('bdv-theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'system') {
+            mode = saved;
+          }
+        } catch (e) {}
+        var resolved = mode;
+        if (mode === 'system') {
+          try {
+            resolved =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          } catch (e) {
+            resolved = 'light';
+          }
+        }
+        document.documentElement.setAttribute('data-theme', resolved);
+      })();
+    </script>
   </head>
-  <body class="bg-[#F8F8F7] text-zinc-900 antialiased selection:bg-purple-100 selection:text-purple-900">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

@@ -10,7 +10,7 @@ export function BrandLogo({ size = 'md', showText = false, className = '' }) {
   return (
     <div className={`inline-flex items-center gap-2.5 min-w-0 ${className}`}>
       <div
-        className={`shrink-0 overflow-hidden bg-[#4B3957] border border-[#5D486B]/70 shadow-xs flex items-center justify-center ${boxClass}`}
+        className={`shrink-0 overflow-hidden bg-[var(--bdv-logo-bg)] border border-[var(--bdv-logo-border)] shadow-[var(--bdv-shadow-card)] flex items-center justify-center ${boxClass}`}
       >
         <img
           src="/logo.png"
@@ -20,10 +20,10 @@ export function BrandLogo({ size = 'md', showText = false, className = '' }) {
       </div>
       {showText && (
         <div className="min-w-0 truncate">
-          <div className="text-sm font-semibold tracking-tight text-zinc-900 truncate leading-tight">
+          <div className="text-sm font-semibold tracking-tight text-[var(--bdv-text)] truncate leading-tight">
             Bug_DejaVu
           </div>
-          <div className="text-[11px] font-medium text-zinc-500 leading-tight mt-0.5">
+          <div className="text-[11px] font-medium text-[var(--bdv-text-muted)] leading-tight mt-0.5">
             Observability
           </div>
         </div>

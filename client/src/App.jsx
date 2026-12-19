@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ROUTES } from './constants/routes.js';
+import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AppLayout } from './layouts/AppLayout.jsx';
 import { OverviewPage } from './features/dashboard/OverviewPage.jsx';
 import { ProjectsPage } from './features/projects/ProjectsPage.jsx';
@@ -13,19 +14,21 @@ import { SettingsPage } from './features/settings/SettingsPage.jsx';
 
 export function AppRoutes() {
   return (
-    <Routes>
-      <Route element={<AppLayout />}>
-        <Route path={ROUTES.OVERVIEW} element={<OverviewPage />} />
-        <Route path={ROUTES.PROJECTS} element={<ProjectsPage />} />
-        <Route path={ROUTES.SOURCES} element={<SourcesPage />} />
-        <Route path={ROUTES.LOGS} element={<LiveLogsPage />} />
-        <Route path={ROUTES.INCIDENTS} element={<IncidentsPage />} />
-        <Route path={ROUTES.INCIDENT_DETAIL} element={<IncidentDetailPage />} />
-        <Route path={ROUTES.INVESTIGATIONS} element={<InvestigationsPage />} />
-        <Route path={ROUTES.AGENTS} element={<AgentMonitorPage />} />
-        <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
-      </Route>
-    </Routes>
+    <ThemeProvider>
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route path={ROUTES.OVERVIEW} element={<OverviewPage />} />
+          <Route path={ROUTES.PROJECTS} element={<ProjectsPage />} />
+          <Route path={ROUTES.SOURCES} element={<SourcesPage />} />
+          <Route path={ROUTES.LOGS} element={<LiveLogsPage />} />
+          <Route path={ROUTES.INCIDENTS} element={<IncidentsPage />} />
+          <Route path={ROUTES.INCIDENT_DETAIL} element={<IncidentDetailPage />} />
+          <Route path={ROUTES.INVESTIGATIONS} element={<InvestigationsPage />} />
+          <Route path={ROUTES.AGENTS} element={<AgentMonitorPage />} />
+          <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
+        </Route>
+      </Routes>
+    </ThemeProvider>
   );
 }
 

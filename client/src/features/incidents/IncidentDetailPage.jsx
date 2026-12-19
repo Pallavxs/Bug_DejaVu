@@ -29,7 +29,7 @@ export function IncidentDetailPage() {
   const latestAnalysis = analysisBundle?.latest || null;
 
   if (detailStatus === 'loading' && !selectedIncident) {
-    return <Card><p className="text-xs text-zinc-500">Loading incident detail...</p></Card>;
+    return <Card><p className="text-xs text-[var(--bdv-text-muted)]">Loading incident detail...</p></Card>;
   }
 
   if (detailError) {
@@ -44,17 +44,17 @@ export function IncidentDetailPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <Link to="/incidents" className="text-xs font-medium text-purple-700 hover:text-purple-900">
+          <Link to="/incidents" className="text-xs font-medium text-[var(--bdv-accent-text)] hover:text-[var(--bdv-accent-text-hover)]">
             ← Back to Incidents
           </Link>
-          <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-zinc-900">
+          <h2 className="mt-1.5 text-lg font-semibold tracking-tight text-[var(--bdv-text)]">
             {selectedIncident.title}
           </h2>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[var(--bdv-text-muted)]">
             <span className="font-mono text-[11px]">{selectedIncident.incidentId}</span>
             <CopyButton text={selectedIncident.incidentId} label="Copy ID" />
             <span>·</span>
-            <span>Service: <strong className="font-medium text-zinc-700">{selectedIncident.service}</strong></span>
+            <span>Service: <strong className="font-medium text-[var(--bdv-text-secondary)]">{selectedIncident.service}</strong></span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -66,23 +66,23 @@ export function IncidentDetailPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card title="Occurrences">
-          <div className="text-2xl font-semibold text-zinc-900 tabular-nums">
+          <div className="text-2xl font-semibold text-[var(--bdv-text)] tabular-nums">
             {selectedIncident.occurrenceCount || 1}
           </div>
         </Card>
         <Card title="First Seen">
-          <div className="text-xs font-mono tabular-nums text-zinc-700">
+          <div className="text-xs font-mono tabular-nums text-[var(--bdv-text-secondary)]">
             {formatTimestamp(selectedIncident.firstSeenAt || selectedIncident.createdAt)}
           </div>
         </Card>
         <Card title="Last Seen">
-          <div className="text-xs font-mono tabular-nums text-zinc-700">
+          <div className="text-xs font-mono tabular-nums text-[var(--bdv-text-secondary)]">
             {formatTimestamp(selectedIncident.lastSeenAt || selectedIncident.updatedAt)}
           </div>
         </Card>
         <Card title="Fingerprint">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs text-zinc-700 truncate">
+            <span className="font-mono text-xs text-[var(--bdv-text-secondary)] truncate">
               {selectedIncident.fingerprint || '—'}
             </span>
             {selectedIncident.fingerprint && (
@@ -97,13 +97,13 @@ export function IncidentDetailPage() {
           {selectedIncident.correlation?.signalsSummary?.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {selectedIncident.correlation.signalsSummary.map((sig) => (
-                <span key={sig} className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-[11px] text-zinc-700">
+                <span key={sig} className="rounded-md border border-[var(--bdv-border)] bg-[var(--bdv-surface-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--bdv-text-secondary)]">
                   {sig}
                 </span>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">No cross-event correlation signals recorded.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">No cross-event correlation signals recorded.</p>
           )}
         </Card>
 
@@ -111,13 +111,13 @@ export function IncidentDetailPage() {
           {selectedIncident.relatedEventIds?.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {selectedIncident.relatedEventIds.map((id) => (
-                <span key={id} className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-[11px] text-zinc-700">
+                <span key={id} className="rounded-md border border-[var(--bdv-border)] bg-[var(--bdv-surface-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--bdv-text-secondary)]">
                   {id}
                 </span>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">No related event IDs attached.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">No related event IDs attached.</p>
           )}
         </Card>
       </div>

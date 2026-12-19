@@ -21,7 +21,7 @@ export function CopyButton({ text, label = 'Copy', className = '' }) {
       onClick={handleCopy}
       title={copied ? 'Copied' : `Copy ${label}`}
       aria-label={copied ? 'Copied' : `Copy ${label}`}
-      className={`inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--bdv-text-muted)] hover:bg-[var(--bdv-surface-hover)] hover:text-[var(--bdv-text)] transition-colors cursor-pointer ${className}`}
     >
       {copied ? 'Copied' : label}
     </button>

@@ -7,6 +7,7 @@ import { loadSystemHealth } from '../features/health/healthSlice.js';
 import { setLogFilters } from '../features/logs/logsSlice.js';
 import { BrandLogo } from '../components/BrandLogo.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { ThemeToggle } from '../components/ThemeToggle.jsx';
 import { formatRelativeTime } from '../utils/formatters.js';
 
 function NavIcon({ name, className = 'h-4 w-4' }) {
@@ -148,10 +149,10 @@ export function AppLayout({ onManualRefresh }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-zinc-900 flex">
+    <div className="min-h-screen bg-[var(--bdv-bg)] text-[var(--bdv-text)] flex">
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-zinc-950/30 md:hidden"
+          className="fixed inset-0 z-30 bg-[var(--bdv-overlay-bg)] md:hidden"
           onClick={() => setMobileOpen(false)}
           aria-hidden="true"
         />
@@ -159,17 +160,17 @@ export function AppLayout({ onManualRefresh }) {
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 md:static shrink-0 border-r border-zinc-200/90 bg-white flex flex-col transition-all duration-150 ${
+        className={`fixed inset-y-0 left-0 z-40 md:static shrink-0 border-r border-[var(--bdv-border)] bg-[var(--bdv-sidebar-bg)] flex flex-col transition-all duration-150 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         } ${collapsed ? 'md:w-16 w-64' : 'w-64'}`}
       >
-        <div className="h-14 flex items-center justify-between gap-2 border-b border-zinc-200/80 px-3.5">
+        <div className="h-14 flex items-center justify-between gap-2 border-b border-[var(--bdv-border)] px-3.5">
           <BrandLogo size={collapsed ? 'sm' : 'md'} showText={!collapsed || mobileOpen} />
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden md:inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200/80 text-xs text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer shrink-0 transition-colors"
+            className="hidden md:inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--bdv-border)] text-xs text-[var(--bdv-text-muted)] hover:bg-[var(--bdv-surface-hover)] hover:text-[var(--bdv-text)] cursor-pointer transition-colors"
           >
             {collapsed ? '»' : '«'}
           </button>
@@ -177,17 +178,17 @@ export function AppLayout({ onManualRefresh }) {
             type="button"
             onClick={() => setMobileOpen(false)}
             aria-label="Close navigation"
-            className="md:hidden inline-flex h-7 w-7 items-center justify-center rounded-md border border-zinc-200/80 text-xs text-zinc-500 hover:bg-zinc-100 cursor-pointer shrink-0"
+            className="md:hidden inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--bdv-border)] text-xs text-[var(--bdv-text-muted)] hover:bg-[var(--bdv-surface-hover)] cursor-pointer shrink-0"
           >
             ×
           </button>
         </div>
 
         {(!collapsed || mobileOpen) && (
-          <div className="border-b border-zinc-200/80 px-3.5 py-3 space-y-2 bg-[#FAF9F6]/60">
+          <div className="border-b border-[var(--bdv-border)] px-3.5 py-3 space-y-2 bg-[var(--bdv-surface-muted)]">
             <label
               htmlFor="sidebar-project-select"
-              className="block text-[10px] font-semibold text-zinc-500 uppercase tracking-wider"
+              className="block text-[10px] font-semibold text-[var(--bdv-text-muted)] uppercase tracking-wider"
             >
               Workspace Project
             </label>
@@ -195,7 +196,7 @@ export function AppLayout({ onManualRefresh }) {
               id="sidebar-project-select"
               value={selectedProjectId || ''}
               onChange={(e) => dispatch(selectProject(e.target.value))}
-              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 focus:border-purple-600 focus:outline-none transition-colors"
+              className="w-full rounded-lg border border-[var(--bdv-input-border)] bg-[var(--bdv-input-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--bdv-text)] focus:border-[var(--bdv-accent)] focus:outline-none transition-colors"
             >
               {projects.length === 0 && <option value="">No projects</option>}
               {projects.map((p) => (
@@ -205,8 +206,8 @@ export function AppLayout({ onManualRefresh }) {
               ))}
             </select>
             <div className="flex items-center justify-between text-[11px] pt-0.5">
-              <span className="text-zinc-400">Environment</span>
-              <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 border border-zinc-200/70">
+              <span className="text-[var(--bdv-text-subtle)]">Environment</span>
+              <span className="rounded bg-[var(--bdv-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--bdv-text-secondary)] border border-[var(--bdv-border)]">
                 {selectedProject?.environment || health.data?.environment || 'development'}
               </span>
             </div>
@@ -223,8 +224,8 @@ export function AppLayout({ onManualRefresh }) {
               className={({ isActive }) =>
                 `group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
                   isActive
-                    ? 'bg-purple-50 text-purple-800 border border-purple-200/70'
-                    : 'text-zinc-600 border border-transparent hover:bg-zinc-100/80 hover:text-zinc-900'
+                    ? 'bg-[var(--bdv-nav-active-bg)] text-[var(--bdv-nav-active-text)] border border-[var(--bdv-nav-active-border)]'
+                    : 'text-[var(--bdv-text-muted)] border border-transparent hover:bg-[var(--bdv-surface-hover)] hover:text-[var(--bdv-text)]'
                 }`
               }
             >
@@ -233,7 +234,7 @@ export function AppLayout({ onManualRefresh }) {
                   <NavIcon
                     name={item.icon}
                     className={`h-4 w-4 shrink-0 ${
-                      isActive ? 'text-purple-700' : 'text-zinc-400 group-hover:text-zinc-600'
+                      isActive ? 'text-[var(--bdv-accent-text)]' : 'text-[var(--bdv-text-subtle)] group-hover:text-[var(--bdv-text-secondary)]'
                     }`}
                   />
                   {(!collapsed || mobileOpen) && <span className="truncate">{item.label}</span>}
@@ -244,32 +245,32 @@ export function AppLayout({ onManualRefresh }) {
         </nav>
 
         {(!collapsed || mobileOpen) && (
-          <div className="border-t border-zinc-200/80 px-3.5 py-3 flex items-center gap-2.5">
-            <div className="h-7 w-7 shrink-0 rounded-full bg-purple-100 border border-purple-200 text-purple-800 flex items-center justify-center text-[11px] font-semibold">
+          <div className="border-t border-[var(--bdv-border)] px-3.5 py-3 flex items-center gap-2.5">
+            <div className="h-7 w-7 shrink-0 rounded-full bg-[var(--bdv-accent-soft)] border border-[var(--bdv-accent-border)] text-[var(--bdv-accent-text)] flex items-center justify-center text-[11px] font-semibold">
               LO
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-medium text-zinc-800 truncate">Local Operator</div>
-              <div className="text-[11px] text-zinc-400 truncate">Auth not configured</div>
+              <div className="text-xs font-medium text-[var(--bdv-text)] truncate">Local Operator</div>
+              <div className="text-[11px] text-[var(--bdv-text-subtle)] truncate">Auth not configured</div>
             </div>
           </div>
         )}
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 min-h-14 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/90 bg-white/95 backdrop-blur-xs px-4 sm:px-6 py-2">
+        <header className="sticky top-0 z-20 min-h-14 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bdv-border)] bg-[var(--bdv-header-bg)] backdrop-blur-xs px-4 sm:px-6 py-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
-              className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--bdv-border)] text-[var(--bdv-text-muted)] hover:bg-[var(--bdv-surface-hover)] cursor-pointer"
             >
               <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75">
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <h1 className="text-sm sm:text-base font-semibold tracking-tight text-zinc-900 truncate">
+            <h1 className="text-sm sm:text-base font-semibold tracking-tight text-[var(--bdv-text)] truncate">
               {pageTitle}
             </h1>
             <StatusBadge
@@ -286,25 +287,27 @@ export function AppLayout({ onManualRefresh }) {
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search logs..."
                 aria-label="Search logs"
-                className="w-32 sm:w-48 md:w-56 rounded-lg border border-zinc-200 bg-[#FAF9F6] px-2.5 py-1 text-xs text-zinc-800 placeholder:text-zinc-400 focus:border-purple-600 focus:bg-white focus:outline-none transition-colors"
+                className="w-32 sm:w-48 md:w-56 rounded-lg border border-[var(--bdv-input-border)] bg-[var(--bdv-input-muted-bg)] px-2.5 py-1 text-xs text-[var(--bdv-text)] placeholder:text-[var(--bdv-placeholder)] focus:border-[var(--bdv-accent)] focus:bg-[var(--bdv-input-bg)] focus:outline-none transition-colors"
               />
             </form>
 
-            <span className="hidden sm:inline text-[11px] text-zinc-400 tabular-nums whitespace-nowrap">
+            <span className="hidden sm:inline text-[11px] text-[var(--bdv-text-subtle)] tabular-nums whitespace-nowrap">
               Updated {formatRelativeTime(health.lastCheckedAt)}
             </span>
 
             <button
               type="button"
               onClick={handleRefreshClick}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-2.5 py-1 text-xs font-medium text-[var(--bdv-text-secondary)] hover:bg-[var(--bdv-surface-hover)] hover:text-[var(--bdv-text)] cursor-pointer transition-colors"
             >
-              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-[var(--bdv-text-muted)]" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                 <polyline points="21 3 21 9 15 9" />
               </svg>
               <span>Refresh</span>
             </button>
+
+            <ThemeToggle />
           </div>
         </header>
 

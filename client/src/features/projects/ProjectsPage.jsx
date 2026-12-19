@@ -47,9 +47,9 @@ export function ProjectsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-base font-semibold text-zinc-900 tracking-tight">Projects</h2>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Manage registered Bug_DejaVu projects via <code className="font-mono text-purple-700">/v1/projects</code>
+          <h2 className="text-base font-semibold text-[var(--bdv-text)] tracking-tight">Projects</h2>
+          <p className="text-xs text-[var(--bdv-text-muted)] mt-0.5">
+            Manage registered Bug_DejaVu projects via <code className="font-mono text-[var(--bdv-accent-text)]">/v1/projects</code>
           </p>
         </div>
         <button
@@ -58,7 +58,7 @@ export function ProjectsPage() {
             dispatch(resetCreateState());
             setShowDialog(true);
           }}
-          className="rounded-lg bg-purple-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-purple-600 cursor-pointer transition-colors"
+          className="rounded-lg bg-[var(--bdv-accent)] px-3.5 py-2 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] cursor-pointer transition-colors"
         >
           New Project
         </button>
@@ -72,7 +72,7 @@ export function ProjectsPage() {
             {createError && <StateBanner type="error" title="Validation error" message={createError} />}
             <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label htmlFor="proj-name" className="block text-xs font-medium text-zinc-700 mb-1">
+                <label htmlFor="proj-name" className="block text-xs font-medium text-[var(--bdv-text-secondary)] mb-1">
                   Project Name *
                 </label>
                 <input
@@ -81,11 +81,11 @@ export function ProjectsPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Payments API"
-                  className="w-full rounded-lg border border-zinc-200 px-3 py-1.5 text-xs focus:border-purple-600 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--bdv-input-border)] bg-[var(--bdv-input-bg)] px-3 py-1.5 text-xs text-[var(--bdv-text)] placeholder:text-[var(--bdv-placeholder)] focus:border-[var(--bdv-accent)] focus:outline-none"
                 />
               </div>
               <div>
-                <label htmlFor="proj-id" className="block text-xs font-medium text-zinc-700 mb-1">
+                <label htmlFor="proj-id" className="block text-xs font-medium text-[var(--bdv-text-secondary)] mb-1">
                   Project ID (optional)
                 </label>
                 <input
@@ -93,18 +93,18 @@ export function ProjectsPage() {
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   placeholder="Auto-generated UUID if blank"
-                  className="w-full rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-mono focus:border-purple-600 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--bdv-input-border)] bg-[var(--bdv-input-bg)] px-3 py-1.5 text-xs font-mono text-[var(--bdv-text)] placeholder:text-[var(--bdv-placeholder)] focus:border-[var(--bdv-accent)] focus:outline-none"
                 />
               </div>
               <div>
-                <label htmlFor="proj-env" className="block text-xs font-medium text-zinc-700 mb-1">
+                <label htmlFor="proj-env" className="block text-xs font-medium text-[var(--bdv-text-secondary)] mb-1">
                   Environment
                 </label>
                 <select
                   id="proj-env"
                   value={environment}
                   onChange={(e) => setEnvironment(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-200 px-3 py-1.5 text-xs bg-white focus:border-purple-600 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--bdv-input-border)] px-3 py-1.5 text-xs bg-[var(--bdv-input-bg)] text-[var(--bdv-text)] focus:border-[var(--bdv-accent)] focus:outline-none"
                 >
                   <option value="development">development</option>
                   <option value="staging">staging</option>
@@ -112,7 +112,7 @@ export function ProjectsPage() {
                 </select>
               </div>
               <div>
-                <label htmlFor="proj-desc" className="block text-xs font-medium text-zinc-700 mb-1">
+                <label htmlFor="proj-desc" className="block text-xs font-medium text-[var(--bdv-text-secondary)] mb-1">
                   Description
                 </label>
                 <input
@@ -120,7 +120,7 @@ export function ProjectsPage() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Optional service notes"
-                  className="w-full rounded-lg border border-zinc-200 px-3 py-1.5 text-xs focus:border-purple-600 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--bdv-input-border)] bg-[var(--bdv-input-bg)] px-3 py-1.5 text-xs text-[var(--bdv-text)] placeholder:text-[var(--bdv-placeholder)] focus:border-[var(--bdv-accent)] focus:outline-none"
                 />
               </div>
             </div>
@@ -129,14 +129,14 @@ export function ProjectsPage() {
               <button
                 type="button"
                 onClick={() => setShowDialog(false)}
-                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                className="rounded-lg border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-3 py-1.5 text-xs font-medium text-[var(--bdv-text-secondary)] hover:bg-[var(--bdv-surface-hover)] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={createStatus === 'loading'}
-                className="rounded-lg bg-purple-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-purple-600 disabled:opacity-50 cursor-pointer"
+                className="rounded-lg bg-[var(--bdv-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] disabled:opacity-50 cursor-pointer"
               >
                 {createStatus === 'loading' ? 'Creating...' : 'Create Project'}
               </button>
@@ -146,7 +146,7 @@ export function ProjectsPage() {
       )}
 
       {status === 'loading' && items.length === 0 ? (
-        <Card><p className="text-xs text-zinc-500">Loading projects...</p></Card>
+        <Card><p className="text-xs text-[var(--bdv-text-muted)]">Loading projects...</p></Card>
       ) : items.length === 0 ? (
         <StateBanner
           type="empty"
@@ -158,7 +158,7 @@ export function ProjectsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 bg-[#FAF9F6]/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                <tr className="border-b border-[var(--bdv-border)] bg-[var(--bdv-table-header-bg)] text-[11px] font-medium text-[var(--bdv-text-muted)] uppercase tracking-wider">
                   <th className="py-2.5 pl-5 pr-3">Name</th>
                   <th className="py-2.5 px-3">Project ID</th>
                   <th className="py-2.5 px-3">Environment</th>
@@ -166,34 +166,34 @@ export function ProjectsPage() {
                   <th className="py-2.5 pl-3 pr-5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[var(--bdv-border-subtle)]">
                 {items.map((proj) => {
                   const isSelected = proj.projectId === selectedProjectId;
                   return (
                     <tr
                       key={proj.projectId}
                       className={`transition-colors ${
-                        isSelected ? 'bg-purple-50/40' : 'hover:bg-zinc-50/90'
+                        isSelected ? 'bg-[var(--bdv-accent-soft)]' : 'hover:bg-[var(--bdv-surface-hover)]'
                       }`}
                     >
                       <td className="py-3 pl-5 pr-3">
-                        <div className="font-medium text-zinc-900">{proj.name}</div>
+                        <div className="font-medium text-[var(--bdv-text)]">{proj.name}</div>
                         {proj.description && (
-                          <div className="text-[11px] text-zinc-500 mt-0.5">{proj.description}</div>
+                          <div className="text-[11px] text-[var(--bdv-text-muted)] mt-0.5">{proj.description}</div>
                         )}
                       </td>
                       <td className="py-3 px-3">
                         <div className="inline-flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-zinc-600">{proj.projectId}</span>
+                          <span className="font-mono text-[11px] text-[var(--bdv-text-secondary)]">{proj.projectId}</span>
                           <CopyButton text={proj.projectId} label="Copy" />
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-700 border border-zinc-200/70">
+                        <span className="rounded bg-[var(--bdv-surface-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--bdv-text-secondary)] border border-[var(--bdv-border)]">
                           {proj.environment}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-zinc-500 tabular-nums whitespace-nowrap">
+                      <td className="py-3 px-3 text-[var(--bdv-text-muted)] tabular-nums whitespace-nowrap">
                         {formatTimestamp(proj.createdAt)}
                       </td>
                       <td className="py-3 pl-3 pr-5 text-right">
@@ -202,8 +202,8 @@ export function ProjectsPage() {
                           onClick={() => dispatch(selectProject(proj.projectId))}
                           className={`rounded-lg px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
                             isSelected
-                              ? 'bg-purple-50 text-purple-800 border border-purple-200'
-                              : 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                              ? 'bg-[var(--bdv-nav-active-bg)] text-[var(--bdv-nav-active-text)] border border-[var(--bdv-nav-active-border)]'
+                              : 'border border-[var(--bdv-border)] bg-[var(--bdv-surface)] text-[var(--bdv-text-secondary)] hover:bg-[var(--bdv-surface-hover)]'
                           }`}
                         >
                           {isSelected ? 'Selected' : 'Select'}

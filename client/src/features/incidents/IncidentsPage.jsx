@@ -60,18 +60,18 @@ export function IncidentsPage() {
   }
 
   const inputBase =
-    'w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-purple-600 focus:outline-none transition-colors';
-  const activeStyle = 'border-purple-300 bg-purple-50/40 text-zinc-900';
-  const idleStyle = 'border-zinc-200 bg-white text-zinc-800';
+    'w-full rounded-lg border px-2.5 py-1.5 text-xs placeholder:text-[var(--bdv-placeholder)] focus:border-[var(--bdv-accent)] focus:outline-none transition-colors';
+  const activeStyle = 'border-[var(--bdv-input-active-border)] bg-[var(--bdv-input-active-bg)] text-[var(--bdv-text)]';
+  const idleStyle = 'border-[var(--bdv-input-border)] bg-[var(--bdv-input-bg)] text-[var(--bdv-text)]';
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-zinc-200/90 bg-white p-3 shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
+      <div className="rounded-xl border border-[var(--bdv-border)] bg-[var(--bdv-surface)] p-3 shadow-[var(--bdv-shadow-card)]">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-zinc-800">Incident Filters</span>
+            <span className="text-xs font-semibold text-[var(--bdv-text)]">Incident Filters</span>
             {activeFilterCount > 0 && (
-              <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800">
+              <span className="rounded-full bg-[var(--bdv-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--bdv-accent-text)]">
                 {activeFilterCount} active
               </span>
             )}
@@ -80,7 +80,7 @@ export function IncidentsPage() {
             <button
               type="button"
               onClick={() => dispatch(setIncidentFilters({ severity: '', status: '', search: '' }))}
-              className="text-xs font-medium text-purple-700 hover:text-purple-900 cursor-pointer"
+              className="text-xs font-medium text-[var(--bdv-accent-text)] hover:text-[var(--bdv-accent-text-hover)] cursor-pointer"
             >
               Clear filters
             </button>
@@ -130,14 +130,14 @@ export function IncidentsPage() {
         subtitle={refreshing ? 'Refreshing...' : `${visible.length} incident(s)`}
       >
         {status === 'loading' && items.length === 0 ? (
-          <div className="p-6 text-xs text-zinc-500">Loading incidents...</div>
+          <div className="p-6 text-xs text-[var(--bdv-text-muted)]">Loading incidents...</div>
         ) : visible.length === 0 ? (
-          <div className="p-6 text-xs text-zinc-500">No incidents found.</div>
+          <div className="p-6 text-xs text-[var(--bdv-text-muted)]">No incidents found.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 bg-[#FAF9F6]/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                <tr className="border-b border-[var(--bdv-border)] bg-[var(--bdv-table-header-bg)] text-[11px] font-medium text-[var(--bdv-text-muted)] uppercase tracking-wider">
                   <th className="py-2.5 pl-5 pr-3">Incident / Fingerprint</th>
                   <th className="py-2.5 px-3">Severity</th>
                   <th className="py-2.5 px-3">Status</th>
@@ -147,17 +147,17 @@ export function IncidentsPage() {
                   <th className="py-2.5 pl-3 pr-5">Last Seen</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[var(--bdv-border-subtle)]">
                 {visible.map((inc) => (
-                  <tr key={inc.incidentId} className="hover:bg-zinc-50/90 transition-colors">
+                  <tr key={inc.incidentId} className="hover:bg-[var(--bdv-surface-hover)] transition-colors">
                     <td className="py-3 pl-5 pr-3">
                       <Link
                         to={`/incidents/${inc.incidentId}`}
-                        className="font-medium text-zinc-900 hover:text-purple-700 transition-colors"
+                        className="font-medium text-[var(--bdv-text)] hover:text-[var(--bdv-accent-text)] transition-colors"
                       >
                         {inc.title}
                       </Link>
-                      <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
+                      <div className="font-mono text-[11px] text-[var(--bdv-text-subtle)] mt-0.5">
                         fp: {inc.fingerprint || '—'}
                       </div>
                     </td>
@@ -168,11 +168,11 @@ export function IncidentsPage() {
                     <td className="py-3 px-3">
                       <StatusBadge value={inc.aiJobStatus || 'unavailable'} />
                     </td>
-                    <td className="py-3 px-3 font-mono tabular-nums text-zinc-700">{inc.occurrenceCount || 1}</td>
-                    <td className="py-3 px-3 text-zinc-500 tabular-nums whitespace-nowrap">
+                    <td className="py-3 px-3 font-mono tabular-nums text-[var(--bdv-text-secondary)]">{inc.occurrenceCount || 1}</td>
+                    <td className="py-3 px-3 text-[var(--bdv-text-muted)] tabular-nums whitespace-nowrap">
                       {formatTimestamp(inc.firstSeenAt || inc.createdAt)}
                     </td>
-                    <td className="py-3 pl-3 pr-5 text-zinc-500 tabular-nums whitespace-nowrap">
+                    <td className="py-3 pl-3 pr-5 text-[var(--bdv-text-muted)] tabular-nums whitespace-nowrap">
                       {formatTimestamp(inc.lastSeenAt || inc.updatedAt)}
                     </td>
                   </tr>

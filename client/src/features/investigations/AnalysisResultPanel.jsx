@@ -15,7 +15,7 @@ export function AnalysisResultPanel({
   if (status === 'loading') {
     return (
       <Card title="AI Investigation">
-        <p className="text-xs text-zinc-500">Loading persisted AI analysis...</p>
+        <p className="text-xs text-[var(--bdv-text-muted)]">Loading persisted AI analysis...</p>
       </Card>
     );
   }
@@ -39,14 +39,14 @@ export function AnalysisResultPanel({
                 type="button"
                 disabled={runningStatus === 'loading'}
                 onClick={onRunAnalysis}
-                className="rounded-lg bg-purple-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-purple-600 disabled:opacity-50 cursor-pointer transition-colors"
+                className="rounded-lg bg-[var(--bdv-accent)] px-3 py-1.5 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
               >
                 {runningStatus === 'loading' ? 'Investigating with Ollama...' : 'Run AI Investigation'}
               </button>
             )
           }
         >
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-[var(--bdv-text-muted)]">
             Analysis unavailable. Click <strong>Run AI Investigation</strong> to analyze this incident
             with local Ollama, or wait for the AI worker to submit structured results.
           </p>
@@ -67,7 +67,7 @@ export function AnalysisResultPanel({
         title="Investigation Summary"
         subtitle={`Model: ${analysis.model || 'unknown'} · Generated ${formatTimestamp(analysis.generatedAt)}`}
       >
-        <p className="text-sm text-zinc-800 leading-relaxed">{analysis.summary}</p>
+        <p className="text-sm text-[var(--bdv-text-secondary)] leading-relaxed">{analysis.summary}</p>
       </Card>
 
       <Card
@@ -80,9 +80,9 @@ export function AnalysisResultPanel({
         }
       >
         <div className="space-y-2 text-xs">
-          <div className="font-semibold text-zinc-900">{analysis.probableRootCause?.statement}</div>
+          <div className="font-semibold text-[var(--bdv-text)]">{analysis.probableRootCause?.statement}</div>
           {analysis.probableRootCause?.reasoning && (
-            <p className="text-zinc-600 leading-relaxed">{analysis.probableRootCause.reasoning}</p>
+            <p className="text-[var(--bdv-text-muted)] leading-relaxed">{analysis.probableRootCause.reasoning}</p>
           )}
         </div>
       </Card>
@@ -90,19 +90,19 @@ export function AnalysisResultPanel({
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Supporting Evidence" subtitle="Referenced log event IDs">
           {!analysis.evidence || analysis.evidence.length === 0 ? (
-            <p className="text-xs text-zinc-500">No evidence references recorded.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">No evidence references recorded.</p>
           ) : (
             <ul className="space-y-2 text-xs">
               {analysis.evidence.map((ev) => (
-                <li key={ev.eventId} className="rounded-lg border border-zinc-200/80 bg-[#FAF9F6] p-2.5">
+                <li key={ev.eventId} className="rounded-lg border border-[var(--bdv-border)] bg-[var(--bdv-surface-muted)] p-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-purple-800 truncate">
+                    <span className="font-mono text-[11px] font-semibold text-[var(--bdv-accent-text)] truncate">
                       {ev.eventId}
                     </span>
                     <CopyButton text={ev.eventId} label="Copy" />
                   </div>
                   {ev.excerpt && (
-                    <div className="mt-1.5 font-mono text-[11px] text-zinc-700 break-words">
+                    <div className="mt-1.5 font-mono text-[11px] text-[var(--bdv-text-secondary)] break-words">
                       {ev.excerpt}
                     </div>
                   )}
@@ -114,9 +114,9 @@ export function AnalysisResultPanel({
 
         <Card title="Suggested Debugging &amp; Fixes" subtitle="Manual review required before applying">
           {!analysis.suggestedFixes || analysis.suggestedFixes.length === 0 ? (
-            <p className="text-xs text-zinc-500">No suggested fixes provided.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">No suggested fixes provided.</p>
           ) : (
-            <ul className="list-disc pl-4 space-y-1.5 text-xs text-zinc-700 leading-relaxed">
+            <ul className="list-disc pl-4 space-y-1.5 text-xs text-[var(--bdv-text-secondary)] leading-relaxed">
               {analysis.suggestedFixes.map((fix, idx) => (
                 <li key={idx}>{fix}</li>
               ))}
@@ -128,13 +128,13 @@ export function AnalysisResultPanel({
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Related Services">
           {!analysis.relatedServices || analysis.relatedServices.length === 0 ? (
-            <p className="text-xs text-zinc-500">None identified.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">None identified.</p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {analysis.relatedServices.map((svc) => (
                 <span
                   key={svc}
-                  className="rounded-md border border-zinc-200 bg-[#FAF9F6] px-2 py-0.5 font-mono text-xs text-zinc-700"
+                  className="rounded-md border border-[var(--bdv-border)] bg-[var(--bdv-surface-muted)] px-2 py-0.5 font-mono text-xs text-[var(--bdv-text-secondary)]"
                 >
                   {svc}
                 </span>
@@ -145,9 +145,9 @@ export function AnalysisResultPanel({
 
         <Card title="Limitations &amp; Missing Information">
           {!analysis.limitations || analysis.limitations.length === 0 ? (
-            <p className="text-xs text-zinc-500">No limitations reported.</p>
+            <p className="text-xs text-[var(--bdv-text-muted)]">No limitations reported.</p>
           ) : (
-            <ul className="list-disc pl-4 space-y-1 text-xs text-zinc-600 leading-relaxed">
+            <ul className="list-disc pl-4 space-y-1 text-xs text-[var(--bdv-text-muted)] leading-relaxed">
               {analysis.limitations.map((lim, idx) => (
                 <li key={idx}>{lim}</li>
               ))}

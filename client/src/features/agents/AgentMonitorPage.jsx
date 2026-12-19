@@ -43,17 +43,17 @@ export function AgentMonitorPage() {
         subtitle={refreshing ? 'Refreshing...' : `${agents.length} agent(s) reported`}
       >
         {status === 'loading' && agents.length === 0 ? (
-          <div className="p-6 text-xs text-zinc-500">Loading agent heartbeats...</div>
+          <div className="p-6 text-xs text-[var(--bdv-text-muted)]">Loading agent heartbeats...</div>
         ) : agents.length === 0 ? (
-          <div className="p-6 text-xs text-zinc-500">
+          <div className="p-6 text-xs text-[var(--bdv-text-muted)]">
             No agent heartbeats recorded for this project yet. Start the collector agent with{' '}
-            <code className="font-mono text-purple-700">npm run dev:agent</code>.
+            <code className="font-mono text-[var(--bdv-accent-text)]">npm run dev:agent</code>.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
-                <tr className="border-b border-zinc-200 bg-[#FAF9F6]/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                <tr className="border-b border-[var(--bdv-border)] bg-[var(--bdv-table-header-bg)] text-[11px] font-medium text-[var(--bdv-text-muted)] uppercase tracking-wider">
                   <th className="py-2.5 pl-5 pr-3">Agent ID</th>
                   <th className="py-2.5 px-3">Project</th>
                   <th className="py-2.5 px-3">Connectors</th>
@@ -62,17 +62,17 @@ export function AgentMonitorPage() {
                   <th className="py-2.5 pl-3 pr-5">Last Heartbeat</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-[var(--bdv-border-subtle)]">
                 {agents.map((agent) => {
                   const hbTime = agent.updatedAt || agent.timestamp;
                   const stale = isStale(hbTime, 90000);
                   return (
-                    <tr key={agent.agentId} className="hover:bg-zinc-50/90 transition-colors">
-                      <td className="py-3 pl-5 pr-3 font-mono font-medium text-zinc-900">
+                    <tr key={agent.agentId} className="hover:bg-[var(--bdv-surface-hover)] transition-colors">
+                      <td className="py-3 pl-5 pr-3 font-mono font-medium text-[var(--bdv-text)]">
                         {agent.agentId}
                       </td>
-                      <td className="py-3 px-3 font-mono text-zinc-600">{agent.projectId}</td>
-                      <td className="py-3 px-3 font-mono text-zinc-700">
+                      <td className="py-3 px-3 font-mono text-[var(--bdv-text-muted)]">{agent.projectId}</td>
+                      <td className="py-3 px-3 font-mono text-[var(--bdv-text-secondary)]">
                         {(agent.connectors || []).join(', ') || 'none'}
                       </td>
                       <td className="py-3 px-3"><StatusBadge value={agent.status} /></td>
@@ -82,7 +82,7 @@ export function AgentMonitorPage() {
                           label={stale ? 'Stale (>90s)' : 'Healthy'}
                         />
                       </td>
-                      <td className="py-3 pl-3 pr-5 text-zinc-500 tabular-nums whitespace-nowrap">
+                      <td className="py-3 pl-3 pr-5 text-[var(--bdv-text-muted)] tabular-nums whitespace-nowrap">
                         {formatTimestamp(hbTime)} ({formatRelativeTime(hbTime)})
                       </td>
                     </tr>

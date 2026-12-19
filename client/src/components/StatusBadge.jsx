@@ -1,44 +1,59 @@
+const SUCCESS_BADGE =
+  'bg-[var(--bdv-badge-success-bg)] text-[var(--bdv-badge-success-text)] border-[var(--bdv-badge-success-border)]';
+const ACCENT_BADGE =
+  'bg-[var(--bdv-badge-accent-bg)] text-[var(--bdv-badge-accent-text)] border-[var(--bdv-badge-accent-border)]';
+const INFO_BADGE =
+  'bg-[var(--bdv-badge-info-bg)] text-[var(--bdv-badge-info-text)] border-[var(--bdv-badge-info-border)]';
+const WARNING_BADGE =
+  'bg-[var(--bdv-badge-warning-bg)] text-[var(--bdv-badge-warning-text)] border-[var(--bdv-badge-warning-border)]';
+const ERROR_BADGE =
+  'bg-[var(--bdv-badge-error-bg)] text-[var(--bdv-badge-error-text)] border-[var(--bdv-badge-error-border)]';
+const CRITICAL_BADGE =
+  'bg-[var(--bdv-badge-critical-bg)] text-[var(--bdv-badge-critical-text)] border-[var(--bdv-badge-critical-border)]';
+const NEUTRAL_BADGE =
+  'bg-[var(--bdv-badge-neutral-bg)] text-[var(--bdv-badge-neutral-text)] border-[var(--bdv-badge-neutral-border)]';
+
 const VARIANT_CLASSES = {
-  ok: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  healthy: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  connected: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  available: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  resolved: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  sqlite: 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  'sqlite+filesystem': 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  'sqlite-local-queue': 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  'local-filesystem': 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80',
-  analyzed: 'bg-purple-50 text-purple-700 border-purple-200/90',
-  completed: 'bg-purple-50 text-purple-700 border-purple-200/90',
-  investigating: 'bg-purple-50 text-purple-700 border-purple-200/90',
-  configured: 'bg-sky-50/90 text-sky-700 border-sky-200/80',
-  'aws-configured': 'bg-sky-50/90 text-sky-700 border-sky-200/80',
-  'aws-sdk-v3': 'bg-sky-50/90 text-sky-700 border-sky-200/80',
-  info: 'bg-sky-50/90 text-sky-700 border-sky-200/80',
-  queued: 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  warn: 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  warning: 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  degraded: 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  'local-fallback': 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  'local-memory-fallback': 'bg-amber-50/90 text-amber-800 border-amber-200/80',
-  open: 'bg-rose-50/90 text-rose-700 border-rose-200/80',
-  error: 'bg-rose-50/90 text-rose-700 border-rose-200/80',
-  failed: 'bg-rose-50/90 text-rose-700 border-rose-200/80',
-  disconnected: 'bg-rose-50/90 text-rose-700 border-rose-200/80',
-  unavailable: 'bg-rose-50/90 text-rose-700 border-rose-200/80',
-  fatal: 'bg-red-100/90 text-red-900 border-red-300',
-  critical: 'bg-red-100/90 text-red-900 border-red-300',
-  debug: 'bg-zinc-100 text-zinc-600 border-zinc-200',
-  disabled: 'bg-zinc-100 text-zinc-600 border-zinc-200',
-  'aws-not-configured': 'bg-zinc-100 text-zinc-600 border-zinc-200',
-  'not configured': 'bg-zinc-100 text-zinc-600 border-zinc-200',
-  'coming soon': 'bg-zinc-100 text-zinc-600 border-zinc-200'
+  ok: SUCCESS_BADGE,
+  healthy: SUCCESS_BADGE,
+  connected: SUCCESS_BADGE,
+  available: SUCCESS_BADGE,
+  resolved: SUCCESS_BADGE,
+  sqlite: SUCCESS_BADGE,
+  'sqlite+filesystem': SUCCESS_BADGE,
+  'sqlite-local-queue': SUCCESS_BADGE,
+  'local-filesystem': SUCCESS_BADGE,
+  analyzed: ACCENT_BADGE,
+  completed: ACCENT_BADGE,
+  investigating: ACCENT_BADGE,
+  configured: INFO_BADGE,
+  'aws-configured': INFO_BADGE,
+  'aws-sdk-v3': INFO_BADGE,
+  info: INFO_BADGE,
+  queued: WARNING_BADGE,
+  warn: WARNING_BADGE,
+  warning: WARNING_BADGE,
+  degraded: WARNING_BADGE,
+  'local-fallback': WARNING_BADGE,
+  'local-memory-fallback': WARNING_BADGE,
+  open: ERROR_BADGE,
+  error: ERROR_BADGE,
+  failed: ERROR_BADGE,
+  disconnected: ERROR_BADGE,
+  unavailable: ERROR_BADGE,
+  fatal: CRITICAL_BADGE,
+  critical: CRITICAL_BADGE,
+  debug: NEUTRAL_BADGE,
+  disabled: NEUTRAL_BADGE,
+  'aws-not-configured': NEUTRAL_BADGE,
+  'not configured': NEUTRAL_BADGE,
+  'coming soon': NEUTRAL_BADGE
 };
 
 export function StatusBadge({ value, label }) {
   const display = label || value || 'unknown';
   const key = String(value || 'unknown').toLowerCase();
-  const classes = VARIANT_CLASSES[key] || 'bg-zinc-100 text-zinc-700 border-zinc-200';
+  const classes = VARIANT_CLASSES[key] || NEUTRAL_BADGE;
 
   return (
     <span
