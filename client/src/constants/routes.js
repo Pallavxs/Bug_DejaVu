@@ -7,5 +7,10 @@ export const ROUTES = Object.freeze({
   INCIDENT_DETAIL: '/incidents/:incidentId',
   INVESTIGATIONS: '/investigations',
   AGENTS: '/agents',
-  SETTINGS: '/settings'
+  SETTINGS: '/settings',
+  LOGIN: '/login',
+  REGISTER: '/register',
+  VERIFY_EMAIL: '/verify-email',
+  FORGOT_PASSWORD: '/forgot-password',
+  RESET_PASSWORD: '/reset-password'
 });

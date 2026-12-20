@@ -5,6 +5,7 @@ import { ROUTES } from '../constants/routes.js';
 import { loadProjects, selectProject } from '../features/projects/projectsSlice.js';
 import { loadSystemHealth } from '../features/health/healthSlice.js';
 import { setLogFilters } from '../features/logs/logsSlice.js';
+import { logoutUser } from '../features/auth/authSlice.js';
 import { BrandLogo } from '../components/BrandLogo.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { ThemeToggle } from '../components/ThemeToggle.jsx';
@@ -118,6 +119,7 @@ export function AppLayout({ onManualRefresh }) {
   const [searchInput, setSearchInput] = useState('');
 
   const { items: projects, selectedProjectId } = useSelector((state) => state.projects);
+  const { authenticated, configured, user } = useSelector((state) => state.auth);
   const health = useSelector((state) => state.health);
 
   const selectedProject = projects.find((p) => p.projectId === selectedProjectId) || null;
@@ -246,14 +248,43 @@ export function AppLayout({ onManualRefresh }) {
         </nav>
 
         {(!collapsed || mobileOpen) && (
-          <div className="border-t border-[var(--bdv-border)] px-3.5 py-3 flex items-center gap-2.5">
-            <div className="h-7 w-7 shrink-0 rounded-full bg-[var(--bdv-accent-soft)] border border-[var(--bdv-accent-border)] text-[var(--bdv-accent-text)] flex items-center justify-center text-[11px] font-semibold">
-              LO
+          <div className="border-t border-[var(--bdv-border)] px-3.5 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-7 w-7 shrink-0 rounded-full bg-[var(--bdv-accent-soft)] border border-[var(--bdv-accent-border)] text-[var(--bdv-accent-text)] flex items-center justify-center text-[11px] font-semibold">
+                {authenticated && user?.name
+                  ? user.name
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .join('')
+                      .slice(0, 2)
+                      .toUpperCase()
+                  : 'LO'}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--bdv-text)] truncate">
+                  {authenticated ? user?.name || user?.email : 'Local Operator'}
+                </div>
+                <div className="text-[11px] text-[var(--bdv-text-subtle)] truncate">
+                  {authenticated
+                    ? user?.email || 'Cognito session active'
+                    : configured
+                      ? 'Not signed in'
+                      : 'Auth not configured'}
+                </div>
+              </div>
             </div>
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-[var(--bdv-text)] truncate">Local Operator</div>
-              <div className="text-[11px] text-[var(--bdv-text-subtle)] truncate">Auth not configured</div>
-            </div>
+            {authenticated && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await dispatch(logoutUser());
+                  navigate(ROUTES.LOGIN, { replace: true });
+                }}
+                className="shrink-0 rounded-md border border-[var(--bdv-border)] px-2 py-1 text-[11px] font-medium text-[var(--bdv-text-muted)] hover:bg-[var(--bdv-surface-hover)] hover:text-[var(--bdv-text)] cursor-pointer transition-colors"
+              >
+                Sign out
+              </button>
+            )}
           </div>
         )}
       </aside>
