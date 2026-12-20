@@ -4,6 +4,7 @@ import { ValidationError } from '../shared/index.js';
 import { loadAiWorkerConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
 import { OllamaProvider } from './providers/ollamaProvider.js';
+import { createAiProviderByName } from './providers/providerManager.js';
 import { createContextRetriever } from './context/contextRetriever.js';
 import { buildIncidentPrompt } from './prompts/incidentPromptBuilder.js';
 import { parseAndValidateAiResponse } from './analysis/responseValidator.js';
@@ -11,16 +12,7 @@ import { createSqsJobConsumer } from './queue/sqsJobConsumer.js';
 import { createBackendClient } from './transport/backendClient.js';
 
 export function createAiProvider(config) {
-  if (config.aiProvider === 'ollama') {
-    return new OllamaProvider({
-      baseUrl: config.ollamaBaseUrl,
-      model: config.ollamaModel,
-      connectTimeoutMs: config.connectTimeoutMs,
-      requestTimeoutMs: config.requestTimeoutMs,
-      maxRetries: config.maxRetries
-    });
-  }
-  throw new Error(`Unsupported AI provider: ${config.aiProvider}`);
+  return createAiProviderByName(config.aiProvider || 'ollama', config);
 }
 
 export async function processAnalysisJob(job, { provider, contextRetriever, backendClient, logger }) {

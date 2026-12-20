@@ -44,6 +44,13 @@ export function createAnalysisResultService({ dynamoRepository, config, logger, 
         analysisId,
         projectId: incident.projectId,
         ...validated,
+        status: 'completed',
+        ...(payload.jobId ? { jobId: String(payload.jobId) } : {}),
+        ...(payload.correlationId ? { correlationId: String(payload.correlationId) } : {}),
+        ...(typeof payload.latencyMs === 'number' ? { latencyMs: payload.latencyMs } : {}),
+        ...(typeof payload.retryCount === 'number' ? { retryCount: payload.retryCount } : {}),
+        ...(typeof payload.fallbackUsed === 'boolean' ? { fallbackUsed: payload.fallbackUsed } : {}),
+        ...(payload.tokenUsage ? { tokenUsage: payload.tokenUsage } : {}),
         receivedAt: new Date().toISOString()
       };
 
