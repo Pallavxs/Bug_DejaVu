@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ValidationError } from '@btm/shared';
+import { ValidationError } from '../../shared/index.js';
 
 /**
  * Local filesystem evidence repository.

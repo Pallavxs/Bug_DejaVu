@@ -1,14 +1,14 @@
 import { loadBackendConfig, validateProductionConfig } from '../config/env.js';
 import { createSecretsProvider } from '../config/secrets.js';
 import { createLogger } from '../utils/logger.js';
-import { verifyAgentAuth } from '../middleware/agentAuth.js';
-import { handleHandlerError } from '../middleware/errorHandler.js';
-import { validateHeartbeatRequest } from '../validators/ingestValidator.js';
-import { createSqsRepository } from '../repositories/sqsRepository.js';
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createLogQueuePublisher } from '../queues/logQueuePublisher.js';
-import { createIngestService } from '../services/ingestService.js';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { verifyAgentAuth } from '../api/middleware/agentAuth.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
+import { validateHeartbeatRequest } from '../api/validators/ingestValidator.js';
+import { createSqsRepository } from '../storage/aws/sqsRepository.js';
+import { createDynamoRepository } from '../storage/aws/dynamoRepository.js';
+import { createLogQueuePublisher } from '../core/queues/logQueuePublisher.js';
+import { createIngestService } from '../core/services/ingestService.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 export function buildIngestHeartbeatHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();

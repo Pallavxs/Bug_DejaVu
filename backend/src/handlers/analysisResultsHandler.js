@@ -2,13 +2,13 @@ import { loadBackendConfig, validateProductionConfig } from '../config/env.js';
 import { createSecretsProvider } from '../config/secrets.js';
 import { createLogger } from '../utils/logger.js';
 import { createAuditLogger } from '../utils/auditLogger.js';
-import { verifyWorkerAuth } from '../middleware/workerAuth.js';
-import { extractUserContext } from '../middleware/userAuth.js';
-import { handleHandlerError } from '../middleware/errorHandler.js';
-import { parseJsonBody } from '../validators/ingestValidator.js';
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createAnalysisResultService } from '../services/analysisResultService.js';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { verifyWorkerAuth } from '../api/middleware/workerAuth.js';
+import { extractUserContext } from '../api/middleware/userAuth.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
+import { parseJsonBody } from '../api/validators/ingestValidator.js';
+import { createDynamoRepository } from '../storage/aws/dynamoRepository.js';
+import { createAnalysisResultService } from '../core/services/analysisResultService.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 export function buildAnalysisResultsHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();

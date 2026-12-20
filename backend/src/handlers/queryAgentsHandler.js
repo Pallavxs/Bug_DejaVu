@@ -1,11 +1,11 @@
 import { loadBackendConfig, validateProductionConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
 import { createAuditLogger } from '../utils/auditLogger.js';
-import { extractUserContext } from '../middleware/userAuth.js';
-import { handleHandlerError } from '../middleware/errorHandler.js';
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createQueryService } from '../services/queryService.js';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { extractUserContext } from '../api/middleware/userAuth.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
+import { createDynamoRepository } from '../storage/aws/dynamoRepository.js';
+import { createQueryService } from '../core/services/queryService.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 export function buildQueryAgentsHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();

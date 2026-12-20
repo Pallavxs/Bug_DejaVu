@@ -12,17 +12,22 @@
     "client"
   ],
   "scripts": {
+    "dev": "npm --workspace=backend run dev:all",
+    "dev:api": "npm --workspace=backend run dev:api",
+    "dev:collectors": "npm --workspace=backend run dev:collectors",
+    "dev:ai": "npm --workspace=backend run dev:ai",
     "dev:client": "npm --workspace=client run dev",
     "dev:backend": "npm --workspace=backend run dev",
-    "dev:agent": "npm --workspace=agent run dev",
-    "dev:ai-worker": "npm --workspace=ai-worker run dev",
+    "dev:agent": "npm --workspace=backend run dev:collectors",
+    "dev:ai-worker": "npm --workspace=backend run dev:ai",
+    "build": "npm --workspace=client run build",
     "build:client": "npm --workspace=client run build",
+    "verify:local": "node --env-file-if-exists=backend/.env scripts/verify-local-combined.mjs",
     "stage:lambda": "node scripts/stage-lambda.mjs",
-    "test": "npm --workspace=shared test && npm --workspace=backend test && npm --workspace=agent test && npm --workspace=ai-worker test && npm --workspace=client test",
+    "test": "npm --workspace=shared test && npm --workspace=backend test && npm --workspace=client test",
     "test:shared": "npm --workspace=shared test",
     "test:backend": "npm --workspace=backend test",
-    "test:agent": "npm --workspace=agent test",
-    "test:ai-worker": "npm --workspace=ai-worker test"
+    "test:client": "npm --workspace=client test"
   },
   "engines": {
     "node": ">=20.0.0"

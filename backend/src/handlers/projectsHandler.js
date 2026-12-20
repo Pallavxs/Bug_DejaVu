@@ -1,12 +1,12 @@
 import { loadBackendConfig, validateProductionConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
 import { createAuditLogger } from '../utils/auditLogger.js';
-import { extractUserContext } from '../middleware/userAuth.js';
-import { handleHandlerError } from '../middleware/errorHandler.js';
-import { parseJsonBody } from '../validators/ingestValidator.js';
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createProjectService } from '../services/projectService.js';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { extractUserContext } from '../api/middleware/userAuth.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
+import { parseJsonBody } from '../api/validators/ingestValidator.js';
+import { createDynamoRepository } from '../storage/aws/dynamoRepository.js';
+import { createProjectService } from '../core/services/projectService.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 export function buildProjectsHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();

@@ -1,5 +1,5 @@
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createS3Repository } from '../repositories/s3Repository.js';
+import { createDynamoRepository } from './aws/dynamoRepository.js';
+import { createS3Repository } from './aws/s3Repository.js';
 import { openSqliteDatabase } from './sqlite/database.js';
 import { runSqliteMigrations } from './sqlite/migrations/runner.js';
 import { createSqliteRepository } from './sqlite/repositories/sqliteRepository.js';

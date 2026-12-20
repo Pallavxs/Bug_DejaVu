@@ -1,5 +1,5 @@
-import { API_ENDPOINTS } from '@btm/shared';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { API_ENDPOINTS } from '../shared/index.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 function notImplemented(method, endpoint, description) {
   return async function placeholderHandler() {

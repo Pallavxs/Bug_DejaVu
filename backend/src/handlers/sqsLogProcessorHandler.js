@@ -1,10 +1,10 @@
 import { loadBackendConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
-import { createDynamoRepository } from '../repositories/dynamoRepository.js';
-import { createS3Repository } from '../repositories/s3Repository.js';
-import { createSqsRepository } from '../repositories/sqsRepository.js';
-import { createAiJobPublisher } from '../queues/aiJobPublisher.js';
-import { createLogProcessor } from '../processors/logProcessor.js';
+import { createDynamoRepository } from '../storage/aws/dynamoRepository.js';
+import { createS3Repository } from '../storage/aws/s3Repository.js';
+import { createSqsRepository } from '../storage/aws/sqsRepository.js';
+import { createAiJobPublisher } from '../core/queues/aiJobPublisher.js';
+import { createLogProcessor } from '../core/processors/logProcessor.js';
 
 export function buildSqsLogProcessorHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();

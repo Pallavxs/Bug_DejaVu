@@ -1,8 +1,8 @@
 import { loadBackendConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
-import { createHealthService } from '../services/healthService.js';
-import { handleHandlerError } from '../middleware/errorHandler.js';
-import { jsonResponse } from '../shared/httpResponse.js';
+import { createHealthService } from '../core/services/healthService.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
+import { jsonResponse } from '../api/httpResponse.js';
 
 export function buildHealthHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();
