@@ -24,5 +24,8 @@
     "jsdom": "^26.0.0",
     "tailwindcss": "^4.0.0",
     "vite": "^6.0.0"
+  },
+  "optionalDependencies": {
+    "lightningcss-linux-x64-gnu": "^1.33.0"
   }
 }
