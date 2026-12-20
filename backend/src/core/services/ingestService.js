@@ -17,10 +17,15 @@ export function createIngestService({
 
       const publishResults = [];
       for (const [source, sourceEvents] of bySource.entries()) {
-        const queueResult = await logQueuePublisher.publishBatch(sourceEvents);
+        const projectId = sourceEvents[0]?.projectId || null;
+        const queueResult = await logQueuePublisher.publishBatch(sourceEvents, {
+          source,
+          projectId
+        });
         publishResults.push({ source, count: sourceEvents.length, ...queueResult });
         logger.info('Enqueued source log batch for asynchronous processing', {
           source,
+          projectId,
           count: sourceEvents.length,
           messageId: queueResult.messageId,
           mode: queueResult.mode

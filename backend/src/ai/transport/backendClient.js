@@ -11,7 +11,8 @@ export function createBackendClient({ backendUrl, workerApiKey, fetchImpl = fetc
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-Worker-Key': workerApiKey
+            'X-Worker-Key': workerApiKey,
+            ...(analysis?.correlationId ? { 'X-Correlation-Id': analysis.correlationId } : {})
           },
           body: JSON.stringify(analysis)
         }

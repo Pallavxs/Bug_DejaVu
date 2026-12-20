@@ -1,8 +1,14 @@
 import { migration001Initial } from './001_initial.js';
 import { migration002RetentionAndLeases } from './002_retention_and_leases.js';
 import { migration003SourceIndexes } from './003_source_indexes.js';
+import { migration004AiDurableQueue } from './004_ai_durable_queue.js';
 
-const MIGRATIONS = [migration001Initial, migration002RetentionAndLeases, migration003SourceIndexes];
+const MIGRATIONS = [
+  migration001Initial,
+  migration002RetentionAndLeases,
+  migration003SourceIndexes,
+  migration004AiDurableQueue
+];
 
 export function runSqliteMigrations(sqliteDb, migrations = MIGRATIONS) {
   const { db, runInTransaction } = sqliteDb;

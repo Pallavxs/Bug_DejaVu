@@ -1,9 +1,11 @@
 import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
+import { createAiTraceLogger, ensureCorrelationId, sanitizeErrorMessage } from '../utils/aiTraceLogger.js';
 
 export function createSqsJobConsumer({ region, queueUrl, sqsClient = null, logger = null } = {}) {
   const client = sqsClient || new SQSClient({ region });
   const inFlightIncidents = new Set();
   const statusByIncident = new Map();
+  const trace = createAiTraceLogger({ logger, component: 'QUEUE' });
 
   async function processBatch(records = [], onJob) {
     const batchItemFailures = [];
@@ -12,20 +14,36 @@ export function createSqsJobConsumer({ region, queueUrl, sqsClient = null, logge
     for (const record of records) {
       const messageId = record.messageId || record.MessageId;
       let incidentId = null;
+      let jobId = messageId || null;
+      let correlationId = ensureCorrelationId(null, messageId);
+      const startedAt = Date.now();
 
       try {
         const body = record.body ?? record.Body;
         const job = typeof body === 'string' ? JSON.parse(body) : body;
         incidentId = job?.incident?.incidentId;
+        jobId = job?.jobId || messageId || null;
+        correlationId = ensureCorrelationId(job?.correlationId, messageId);
 
         if (!incidentId) {
           throw new Error('SQS job message missing incident.incidentId');
         }
 
+        trace.info('ai.job_consumption_started', {
+          correlationId,
+          jobId,
+          incidentId,
+          projectId: job?.incident?.projectId,
+          messageId
+        });
+
         if (inFlightIncidents.has(incidentId)) {
-          logger?.warn?.('Preventing concurrent duplicate investigation for incident', {
+          trace.warn('ai.job_duplicate_detected', {
+            correlationId,
+            jobId,
             incidentId,
-            messageId
+            messageId,
+            status: 'duplicate_in_flight'
           });
           if (messageId) {
             batchItemFailures.push({ itemIdentifier: messageId });
@@ -39,25 +57,37 @@ export function createSqsJobConsumer({ region, queueUrl, sqsClient = null, logge
           startedAt: new Date().toISOString()
         });
 
-        const analysis = await onJob(job);
+        const analysis = await onJob({ ...job, correlationId, jobId });
 
         statusByIncident.set(incidentId, {
           status: 'completed',
           completedAt: new Date().toISOString()
+        });
+        trace.info('ai.job_completed', {
+          correlationId,
+          jobId,
+          incidentId,
+          durationMs: Date.now() - startedAt,
+          status: 'success'
         });
         results.push({ messageId, incidentId, status: 'completed', analysis });
       } catch (err) {
         if (incidentId) {
           statusByIncident.set(incidentId, {
             status: 'failed',
-            error: err.message,
+            error: sanitizeErrorMessage(err),
             failedAt: new Date().toISOString()
           });
         }
-        logger?.warn?.('AI analysis job failed; reporting partial batch failure', {
-          messageId,
+        trace.warn('sqs.batch_record_failed', {
+          correlationId,
+          jobId,
           incidentId,
-          error: err.message
+          messageId,
+          durationMs: Date.now() - startedAt,
+          errorCode: err?.code || 'JOB_PROCESSING_ERROR',
+          status: 'failed',
+          reason: sanitizeErrorMessage(err)
         });
         if (messageId) {
           batchItemFailures.push({ itemIdentifier: messageId });

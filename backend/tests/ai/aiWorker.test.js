@@ -29,10 +29,10 @@ describe('@btm/ai-worker Phase 3', () => {
   };
 
   it('retrieves bounded context including stack traces, correlation IDs, and related incidents', async () => {
-    let capturedParams = null;
+    const capturedCalls = [];
     const mockBackendClient = {
       async fetchProjectLogs(projectId, opts) {
-        capturedParams = { projectId, ...opts };
+        capturedCalls.push({ projectId, ...opts });
         return [
           {
             eventId: 'evt-0',
@@ -55,8 +55,8 @@ describe('@btm/ai-worker Phase 3', () => {
     });
 
     const ctx = await retriever.retrieveForJob({ incident: sampleIncident, logs: [sampleLog] });
-    assert.equal(capturedParams.limit, 10);
-    assert.equal(capturedParams.service, 'auth-service');
+    assert.equal(capturedCalls[0].limit, 10);
+    assert.equal(capturedCalls[0].service, 'auth-service');
     assert.equal(ctx.contextLogs.length, 2);
     assert.equal(ctx.stackTraces.length, 1);
     assert.deepEqual(ctx.traceIds, ['trace-77']);

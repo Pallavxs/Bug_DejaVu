@@ -8,6 +8,7 @@ import { createContextRetriever } from '../ai/context/contextRetriever.js';
 import { buildIncidentPrompt } from '../ai/prompts/incidentPromptBuilder.js';
 import { parseAndValidateAiResponse } from '../ai/analysis/responseValidator.js';
 import { createAiProviderByName, createProviderManager } from '../ai/providers/providerManager.js';
+import { createAiTraceLogger, ensureCorrelationId, sanitizeErrorMessage } from '../ai/utils/aiTraceLogger.js';
 
 const SECRET_PATTERNS = [
   { pattern: /(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, replacement: '$1[REDACTED]' },
@@ -132,15 +133,33 @@ export function buildAiAnalysisHandler(deps = {}) {
     });
   }
 
-  return async function aiAnalysisHandler(event) {
+  return async function aiAnalysisHandler(event, lambdaContext = null) {
     const records = Array.isArray(event?.Records) ? event.Records : [];
     const batchItemFailures = [];
+    const awsRequestId = lambdaContext?.awsRequestId || null;
 
     for (const record of records) {
       const messageId = record?.messageId;
+      const startedAt = Date.now();
+      let trace = createAiTraceLogger({
+        logger,
+        component: 'LAMBDA_AI',
+        baseContext: { requestId: awsRequestId, messageId }
+      });
+
       try {
         const job = parseSqsAnalysisRecord(record);
+        const correlationId = ensureCorrelationId(job.correlationId, messageId);
         const idempotencyKey = job.jobId ? `job-${job.jobId}` : '';
+
+        trace = trace.child({
+          correlationId,
+          incidentId: job.incidentId,
+          projectId: job.projectId,
+          jobId: job.jobId
+        });
+
+        trace.info('ai.job_consumption_started', { status: 'started' });
 
         // Idempotency check before invoking external AI providers
         if (idempotencyKey) {
@@ -149,10 +168,9 @@ export function buildAiAnalysisHandler(deps = {}) {
             job.incidentId
           );
           if (existingResults.some((r) => r.analysisId === idempotencyKey)) {
-            logger.info('Skipping duplicate AI analysis SQS delivery', {
-              incidentId: job.incidentId,
-              jobId: job.jobId,
-              messageId
+            trace.info('ai.job_duplicate_detected', {
+              durationMs: Date.now() - startedAt,
+              status: 'duplicate'
             });
             continue;
           }
@@ -193,6 +211,8 @@ export function buildAiAnalysisHandler(deps = {}) {
 
         const context = await contextRetriever.retrieveForJob({
           incident,
+          correlationId,
+          jobId: job.jobId,
           logs: Array.isArray(job.rawPayload?.logs)
             ? job.rawPayload.logs.map((l) => ({
                 ...l,
@@ -208,30 +228,50 @@ export function buildAiAnalysisHandler(deps = {}) {
         const prompt = buildIncidentPrompt(context);
         const providerManager = await resolveProviderManager();
 
-        const aiResult = await providerManager.analyze(prompt, (rawText, meta) =>
-          parseAndValidateAiResponse(rawText, {
+        const aiResult = await providerManager.analyze(
+          prompt,
+          (rawText, meta) =>
+            parseAndValidateAiResponse(rawText, {
+              incidentId: job.incidentId,
+              model: meta.model,
+              provider: meta.provider,
+              validEventIds: context.validEventIds,
+              logger,
+              correlationId,
+              jobId: job.jobId
+            }),
+          {
+            correlationId,
+            requestId: awsRequestId,
             incidentId: job.incidentId,
-            model: meta.model,
-            provider: meta.provider,
-            validEventIds: context.validEventIds
-          })
+            projectId: job.projectId,
+            jobId: job.jobId
+          }
         );
 
         await analysisResultService.submitAnalysisResult(job.incidentId, {
           ...aiResult.validated,
           ...(idempotencyKey ? { idempotencyKey } : {}),
           jobId: job.jobId,
-          correlationId: job.correlationId,
+          correlationId,
           latencyMs: aiResult.latencyMs,
           retryCount: aiResult.retryCount,
           fallbackUsed: aiResult.fallbackUsed,
           ...(aiResult.tokenUsage ? { tokenUsage: aiResult.tokenUsage } : {})
         });
+
+        trace.info('investigation.completed', {
+          provider: aiResult.provider,
+          model: aiResult.model,
+          durationMs: Date.now() - startedAt,
+          status: 'success'
+        });
       } catch (err) {
-        logger.error('AI analysis SQS record failed', {
-          messageId,
-          code: err?.code,
-          message: err?.message
+        trace.error('sqs.batch_record_failed', {
+          durationMs: Date.now() - startedAt,
+          errorCode: err?.code || 'AI_HANDLER_ERROR',
+          status: 'failed',
+          reason: sanitizeErrorMessage(err)
         });
         if (messageId) {
           batchItemFailures.push({ itemIdentifier: messageId });

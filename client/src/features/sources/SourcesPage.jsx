@@ -6,7 +6,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx';
 import { StateBanner } from '../../components/StateBanner.jsx';
 import { loadProjectAgents } from '../agents/agentsSlice.js';
 import { loadProjectLogs } from '../logs/logsSlice.js';
-import { formatTimestamp, isStale } from '../../utils/formatters.js';
+import { formatRelativeTime, formatTimestamp, isStale } from '../../utils/formatters.js';
 
 const SOURCE_DEFINITIONS = [
   {
@@ -36,20 +36,35 @@ export function SourcesPage() {
   const { items: logs, facets } = useSelector((state) => state.logs);
 
   useEffect(() => {
-    if (selectedProjectId) {
+    if (!selectedProjectId) return undefined;
+    const refresh = () => {
       dispatch(loadProjectAgents(selectedProjectId));
       dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 }, ignoreSourceCheck: true }));
-    }
+    };
+    refresh();
+    const timer = setInterval(refresh, 10000);
+    return () => clearInterval(timer);
   }, [dispatch, selectedProjectId]);
 
   function getSourceState(def) {
     if (!def.implemented) {
-      return { status: 'coming soon', lastHeartbeat: null, lastEvent: null, detail: null, ingestedCount: 0 };
+      return {
+        status: 'coming soon',
+        lastHeartbeat: null,
+        heartbeatFreshness: null,
+        lastEvent: null,
+        detail: null,
+        reason: null,
+        ingestedCount: 0
+      };
     }
 
-    const matchingAgents = agents.filter(
-      (a) => (a.connectors || []).includes(def.id) || a.connectorHealth?.[def.id]
-    );
+    const matchingAgents = agents
+      .filter((a) => (a.connectors || []).includes(def.id) || a.connectorHealth?.[def.id])
+      .slice()
+      .sort((a, b) =>
+        String(b.updatedAt || b.timestamp || '').localeCompare(String(a.updatedAt || a.timestamp || ''))
+      );
     const latestAgent = matchingAgents[0] || null;
     const latestLog = logs.find((l) => l.source === def.id) || null;
     const connHealth = latestAgent?.connectorHealth?.[def.id] || null;
@@ -59,15 +74,27 @@ export function SourcesPage() {
       return {
         status: 'not configured',
         lastHeartbeat: null,
+        heartbeatFreshness: 'No heartbeat',
         lastEvent: latestLog?.timestamp || null,
         detail: null,
+        reason: null,
         ingestedCount
       };
     }
 
     const hbTime = latestAgent.updatedAt || latestAgent.timestamp;
-    const isSourceConnected = connHealth ? connHealth.connected : (latestAgent.connectors || []).includes(def.id);
-    const connected = isSourceConnected && latestAgent.status === 'healthy' && !isStale(hbTime, 90000);
+    const hbStale = !hbTime || isStale(hbTime, 90000);
+    const isSourceConnected = connHealth
+      ? Boolean(connHealth.connected)
+      : (latestAgent.connectors || []).includes(def.id);
+    const connected = isSourceConnected && !hbStale;
+
+    let reason = null;
+    if (hbStale) {
+      reason = 'Agent heartbeat stale (>90s)';
+    } else if (!isSourceConnected) {
+      reason = connHealth?.lastError || 'Connector reporting disconnected';
+    }
 
     let detail = null;
     if (def.id === 'docker' && connHealth) {
@@ -79,8 +106,10 @@ export function SourcesPage() {
     return {
       status: connected ? 'connected' : 'disconnected',
       lastHeartbeat: hbTime,
+      heartbeatFreshness: hbStale ? `Stale (${formatRelativeTime(hbTime)})` : `Fresh (${formatRelativeTime(hbTime)})`,
       lastEvent: connHealth?.lastCollectionAt || latestLog?.timestamp || null,
       detail,
+      reason,
       ingestedCount
     };
   }
@@ -122,11 +151,22 @@ export function SourcesPage() {
                   <dt className="text-[var(--bdv-text-muted)]">Last Heartbeat</dt>
                   <dd className="text-[var(--bdv-text-secondary)] tabular-nums">{formatTimestamp(state.lastHeartbeat)}</dd>
                 </div>
+                {state.heartbeatFreshness && (
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <dt className="text-[var(--bdv-text-muted)]">Heartbeat Freshness</dt>
+                    <dd className="text-[var(--bdv-text-secondary)] tabular-nums">{state.heartbeatFreshness}</dd>
+                  </div>
+                )}
                 <div className="py-2 flex items-center justify-between gap-2">
                   <dt className="text-[var(--bdv-text-muted)]">Last Event Received</dt>
                   <dd className="text-[var(--bdv-text-secondary)] tabular-nums">{formatTimestamp(state.lastEvent)}</dd>
                 </div>
               </dl>
+              {state.reason && (
+                <p className="mt-2 text-[11px] text-rose-600 truncate" title={state.reason}>
+                  {state.reason}
+                </p>
+              )}
               {def.implemented && selectedProjectId && (
                 <div className="mt-3 pt-2.5 border-t border-[var(--bdv-border-subtle)]">
                   <Link

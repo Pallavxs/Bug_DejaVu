@@ -1,5 +1,6 @@
 import { AuthenticationError, ExternalServiceError, ValidationError } from '../../shared/index.js';
 import { BaseAiProvider } from './baseProvider.js';
+import { sanitizeErrorMessage } from '../utils/aiTraceLogger.js';
 
 const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 
@@ -38,10 +39,17 @@ export class DeepSeekProvider extends BaseAiProvider {
     return { ok: true, provider: this.name, model: this.model };
   }
 
-  async generateWithMeta(prompt) {
+  async generateWithMeta(prompt, trace = null) {
     this.assertConfigured();
+    const startedAt = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+
+    trace?.info?.('provider.request_started', {
+      provider: this.name,
+      model: this.model,
+      timeoutMs: this.requestTimeoutMs
+    });
 
     try {
       const endpoint = `${this.baseUrl}/chat/completions`;
@@ -67,13 +75,29 @@ export class DeepSeekProvider extends BaseAiProvider {
         })
       });
 
+      const durationMs = Date.now() - startedAt;
+
       if (response.status === 401 || response.status === 403) {
+        trace?.error?.('provider.auth_failed', {
+          provider: this.name,
+          model: this.model,
+          httpStatus: response.status,
+          durationMs,
+          errorCode: 'AUTHENTICATION_ERROR'
+        });
         const authErr = new AuthenticationError(`DeepSeek authentication/permission error (HTTP ${response.status})`);
         authErr.retryable = false;
         throw authErr;
       }
 
       if (response.status === 400 || response.status === 404) {
+        trace?.error?.('provider.config_or_request_error', {
+          provider: this.name,
+          model: this.model,
+          httpStatus: response.status,
+          durationMs,
+          errorCode: 'VALIDATION_ERROR'
+        });
         const badErr = new ValidationError(`DeepSeek rejected request or model "${this.model}" (HTTP ${response.status})`);
         badErr.retryable = false;
         badErr.isConfigError = true;
@@ -81,7 +105,16 @@ export class DeepSeekProvider extends BaseAiProvider {
       }
 
       if (response.status === 429) {
-        const retryAfterSec = Number(response.headers?.get?.('retry-after') || 2);
+        const retryAfterHeader = response.headers?.get?.('retry-after');
+        const retryAfterSec = Number(retryAfterHeader || 2);
+        trace?.warn?.('provider.rate_limited', {
+          provider: this.name,
+          model: this.model,
+          httpStatus: 429,
+          retryAfter: retryAfterHeader || `${retryAfterSec}s`,
+          durationMs,
+          errorCode: 'RATE_LIMITED'
+        });
         const rateErr = new ExternalServiceError('DeepSeek rate limit exceeded (HTTP 429)');
         rateErr.retryable = true;
         rateErr.retryDelayMs = Math.max(retryAfterSec * 1000, 200);
@@ -89,6 +122,13 @@ export class DeepSeekProvider extends BaseAiProvider {
       }
 
       if (!response.ok) {
+        trace?.warn?.('provider.http_error', {
+          provider: this.name,
+          model: this.model,
+          httpStatus: response.status,
+          durationMs,
+          errorCode: 'EXTERNAL_SERVICE_ERROR'
+        });
         const err = new ExternalServiceError(`DeepSeek returned HTTP ${response.status}`);
         err.retryable = response.status >= 500;
         throw err;
@@ -97,6 +137,13 @@ export class DeepSeekProvider extends BaseAiProvider {
       const data = await response.json();
       const text = data?.choices?.[0]?.message?.content;
       if (typeof text !== 'string' || text.trim() === '') {
+        trace?.warn?.('provider.empty_response', {
+          provider: this.name,
+          model: this.model,
+          httpStatus: response.status,
+          durationMs,
+          errorCode: 'EMPTY_RESPONSE'
+        });
         const emptyErr = new ExternalServiceError('DeepSeek response missing message content');
         emptyErr.retryable = true;
         throw emptyErr;
@@ -111,9 +158,25 @@ export class DeepSeekProvider extends BaseAiProvider {
           }
         : null;
 
+      trace?.info?.('provider.response_received', {
+        provider: this.name,
+        model: this.model,
+        httpStatus: response.status,
+        durationMs,
+        status: 'success'
+      });
+
       return { text, tokenUsage };
     } catch (err) {
+      const durationMs = Date.now() - startedAt;
       if (err?.name === 'AbortError') {
+        trace?.warn?.('provider.timeout', {
+          provider: this.name,
+          model: this.model,
+          timeoutMs: this.requestTimeoutMs,
+          durationMs,
+          errorCode: 'TIMEOUT'
+        });
         const timeoutErr = new ExternalServiceError(
           `DeepSeek request timed out after ${this.requestTimeoutMs}ms`
         );
@@ -123,7 +186,14 @@ export class DeepSeekProvider extends BaseAiProvider {
       if (err instanceof AuthenticationError || err instanceof ValidationError || err instanceof ExternalServiceError) {
         throw err;
       }
-      const netErr = new ExternalServiceError(`DeepSeek network failure: ${err.message}`);
+      trace?.warn?.('provider.network_error', {
+        provider: this.name,
+        model: this.model,
+        durationMs,
+        errorCode: err?.code || 'NETWORK_ERROR',
+        reason: sanitizeErrorMessage(err)
+      });
+      const netErr = new ExternalServiceError(`DeepSeek network failure: ${sanitizeErrorMessage(err)}`);
       netErr.retryable = true;
       throw netErr;
     } finally {
@@ -131,8 +201,8 @@ export class DeepSeekProvider extends BaseAiProvider {
     }
   }
 
-  async generateStructuredAnalysis(prompt) {
-    const { text } = await this.generateWithMeta(prompt);
+  async generateStructuredAnalysis(prompt, trace = null) {
+    const { text } = await this.generateWithMeta(prompt, trace);
     return text;
   }
 }

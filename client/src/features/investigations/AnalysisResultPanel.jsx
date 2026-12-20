@@ -65,9 +65,27 @@ export function AnalysisResultPanel({
 
       <Card
         title="Investigation Summary"
-        subtitle={`Model: ${analysis.model || 'unknown'} · Generated ${formatTimestamp(analysis.generatedAt)}`}
+        subtitle={`Provider: ${analysis.provider || 'ollama'} · Model: ${analysis.model || 'unknown'} · Generated ${formatTimestamp(analysis.generatedAt)}${typeof analysis.latencyMs === 'number' ? ` · ${(analysis.latencyMs / 1000).toFixed(1)}s` : ''}`}
+        action={
+          onRunAnalysis && (
+            <button
+              type="button"
+              disabled={runningStatus === 'loading'}
+              onClick={onRunAnalysis}
+              className="rounded-lg border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-2.5 py-1 text-xs font-medium text-[var(--bdv-text-secondary)] hover:bg-[var(--bdv-surface-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {runningStatus === 'loading' ? 'Investigating...' : 'Investigate again'}
+            </button>
+          )
+        }
       >
         <p className="text-sm text-[var(--bdv-text-secondary)] leading-relaxed">{analysis.summary}</p>
+        {analysis.correlationId && (
+          <div className="mt-2.5 pt-2 border-t border-[var(--bdv-border-subtle)] flex items-center justify-between text-[11px] text-[var(--bdv-text-muted)]">
+            <span>Correlation ID: <span className="font-mono">{analysis.correlationId}</span></span>
+            <CopyButton text={analysis.correlationId} label="Copy ID" />
+          </div>
+        )}
       </Card>
 
       <Card
@@ -86,6 +104,28 @@ export function AnalysisResultPanel({
           )}
         </div>
       </Card>
+
+      {Array.isArray(analysis.timeline) && analysis.timeline.length > 0 && (
+        <Card title="Incident Timeline" subtitle="Chronological events reconstructed from context">
+          <ol className="space-y-2 text-xs">
+            {analysis.timeline.map((step, idx) => (
+              <li key={idx} className="flex items-start gap-3 border-l-2 border-[var(--bdv-accent-border)] pl-3 py-0.5">
+                <span className="font-mono text-[11px] text-[var(--bdv-text-muted)] shrink-0">
+                  {formatTimestamp(step.timestamp)}
+                </span>
+                <div className="min-w-0">
+                  {step.service && (
+                    <span className="font-mono text-[11px] font-medium text-[var(--bdv-accent-text)] mr-1.5">
+                      [{step.service}]
+                    </span>
+                  )}
+                  <span className="text-[var(--bdv-text-secondary)]">{step.summary}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Supporting Evidence" subtitle="Referenced log event IDs">
@@ -124,6 +164,28 @@ export function AnalysisResultPanel({
           )}
         </Card>
       </div>
+
+      {Array.isArray(analysis.timeline) && analysis.timeline.length > 0 && (
+        <Card title="Incident Timeline" subtitle="Chronological events reconstructed from context">
+          <ol className="space-y-2 text-xs">
+            {analysis.timeline.map((step, idx) => (
+              <li key={idx} className="flex items-start gap-3 border-l-2 border-[var(--bdv-accent-border)] pl-3 py-0.5">
+                <span className="font-mono text-[11px] text-[var(--bdv-text-muted)] shrink-0">
+                  {formatTimestamp(step.timestamp)}
+                </span>
+                <div className="min-w-0">
+                  {step.service && (
+                    <span className="font-mono text-[11px] font-medium text-[var(--bdv-accent-text)] mr-1.5">
+                      [{step.service}]
+                    </span>
+                  )}
+                  <span className="text-[var(--bdv-text-secondary)]">{step.summary}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Related Services">

@@ -3,46 +3,74 @@ import { fileURLToPath } from 'node:url';
 import { ValidationError } from '../shared/index.js';
 import { loadAiWorkerConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
-import { OllamaProvider } from './providers/ollamaProvider.js';
 import { createAiProviderByName } from './providers/providerManager.js';
 import { createContextRetriever } from './context/contextRetriever.js';
 import { buildIncidentPrompt } from './prompts/incidentPromptBuilder.js';
 import { parseAndValidateAiResponse } from './analysis/responseValidator.js';
 import { createSqsJobConsumer } from './queue/sqsJobConsumer.js';
 import { createBackendClient } from './transport/backendClient.js';
+import { createAiTraceLogger, ensureCorrelationId } from './utils/aiTraceLogger.js';
 
 export function createAiProvider(config) {
   return createAiProviderByName(config.aiProvider || 'ollama', config);
 }
 
 export async function processAnalysisJob(job, { provider, contextRetriever, backendClient, logger }) {
-  const context = await contextRetriever.retrieveForJob(job);
+  const correlationId = ensureCorrelationId(job?.correlationId || job?.incident?.correlationId);
+  const jobId = job?.jobId || null;
+  const incidentId = job?.incident?.incidentId;
+  const projectId = job?.incident?.projectId;
+  const trace = createAiTraceLogger({
+    logger,
+    component: 'AI_WORKER',
+    baseContext: { correlationId, incidentId, projectId, jobId, provider: provider?.name, model: provider?.model }
+  });
+
+  const enrichedJob = { ...job, correlationId };
+  await job?.onStageChange?.('collecting_context');
+  const context = await contextRetriever.retrieveForJob(enrichedJob);
   if (!context.contextLogs || context.contextLogs.length === 0) {
     throw new ValidationError(
-      `Missing log evidence for incident "${job?.incident?.incidentId}"`
+      `Missing log evidence for incident "${incidentId}"`
     );
   }
 
+  await job?.onStageChange?.('investigating');
   const prompt = buildIncidentPrompt(context);
-  const rawOutput = await provider.generateStructuredAnalysis(prompt);
-  const validated = parseAndValidateAiResponse(rawOutput, {
-    incidentId: job.incident.incidentId,
+  const providerTrace = trace.child({ component: 'PROVIDER' });
+  const providerRes =
+    typeof provider.generateWithMeta === 'function'
+      ? await provider.generateWithMeta(prompt, providerTrace)
+      : { text: await provider.generateStructuredAnalysis(prompt, providerTrace), httpStatus: null };
+
+  const validated = parseAndValidateAiResponse(providerRes.text, {
+    incidentId,
     model: provider.model,
     provider: provider.name,
-    validEventIds: context.validEventIds
+    validEventIds: context.validEventIds,
+    httpStatus: providerRes.httpStatus || null,
+    logger,
+    correlationId,
+    jobId
   });
 
-  logger?.info?.('Validated AI incident analysis', {
-    incidentId: job.incident.incidentId,
-    evidenceCount: validated.evidence.length,
-    model: provider.model
-  });
+  const payloadWithTrace = {
+    ...validated,
+    correlationId,
+    ...(jobId ? { jobId } : {}),
+    ...(job?.idempotencyKey ? { idempotencyKey: job.idempotencyKey } : {})
+  };
 
   if (backendClient && job.submitResult !== false) {
-    await backendClient.submitAnalysisResult(job.incident.incidentId, validated);
+    await backendClient.submitAnalysisResult(incidentId, payloadWithTrace);
   }
 
-  return validated;
+  trace.info('investigation.completed', {
+    evidenceCount: validated.evidence.length,
+    status: 'success'
+  });
+
+  return payloadWithTrace;
 }
 
 export async function startAiWorker(env = process.env, deps = {}) {

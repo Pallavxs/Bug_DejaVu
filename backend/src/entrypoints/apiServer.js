@@ -1,6 +1,8 @@
 import http from 'node:http';
-import { loadBackendConfig } from '../config/env.js';
+import crypto from 'node:crypto';
+import { loadAiWorkerConfig, loadBackendConfig } from '../config/env.js';
 import { createLogger } from '../utils/logger.js';
+import { createAiTraceLogger, ensureCorrelationId, sanitizeErrorMessage } from '../ai/utils/aiTraceLogger.js';
 import { createStorageProvider } from '../storage/index.js';
 import { createSqsRepository } from '../storage/aws/sqsRepository.js';
 import { buildHealthHandler } from '../handlers/healthHandler.js';
@@ -12,6 +14,8 @@ import { buildQueryIncidentsHandler } from '../handlers/queryIncidentsHandler.js
 import { buildQueryAgentsHandler } from '../handlers/queryAgentsHandler.js';
 import { buildAnalysisResultsHandler } from '../handlers/analysisResultsHandler.js';
 import { createAiJobPublisher } from '../core/queues/aiJobPublisher.js';
+import { createDurableLocalAiQueue } from '../ai/queue/localAiQueue.js';
+import { createDurableLocalLogQueue } from '../core/queues/localLogQueue.js';
 import { createLogProcessor } from '../core/processors/logProcessor.js';
 import { createQueryService } from '../core/services/queryService.js';
 import { createLogStreamService } from '../core/services/logStreamService.js';
@@ -35,11 +39,28 @@ const storage = createStorageProvider(config);
 const dataRepository = storage.dataRepository;
 const evidenceRepository = storage.evidenceRepository;
 
-const memoryLogQueue = [];
-const memoryAiQueue = [];
-const sqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryLogQueue });
-const aiSqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryAiQueue });
-const aiJobPublisher = createAiJobPublisher({ sqsRepository: aiSqsRepository, queueUrl: '' });
+const aiWorkerRuntimeConfig = loadAiWorkerConfig(process.env);
+const durableAiQueue = createDurableLocalAiQueue({
+  dataRepository,
+  runInvestigation: runLocalAiInvestigation,
+  logger,
+  leaseMs: aiWorkerRuntimeConfig.aiQueueLeaseMs,
+  concurrency: aiWorkerRuntimeConfig.aiWorkerConcurrency,
+  isEnabled: () => config.ollamaEnabled && process.env.ENABLE_LOCAL_AI_WORKER !== 'false'
+});
+
+const localAiSqsAdapter = {
+  async sendMessage(_queueUrl, payload) {
+    const res = durableAiQueue.enqueue(payload);
+    return { messageId: res.jobId, mode: 'sqlite' };
+  }
+};
+
+const aiJobPublisher = createAiJobPublisher({
+  sqsRepository: localAiSqsAdapter,
+  queueUrl: '',
+  logger
+});
 const queryService = createQueryService({ dynamoRepository: dataRepository, config, auditLogger });
 const logStreamService = createLogStreamService({ queryService, config, logger });
 const logProcessor = createLogProcessor({
@@ -50,6 +71,14 @@ const logProcessor = createLogProcessor({
   logger,
   onLogStored: (storedLog) => logStreamService.publishLog(storedLog)
 });
+
+const durableLogQueue = createDurableLocalLogQueue({
+  dataRepository,
+  logProcessor,
+  ensureProject: ensureLocalProject,
+  logger
+});
+const localLogSqsAdapter = durableLogQueue.createSqsAdapter();
 
 async function ensureLocalProject(projectId) {
   if (!projectId) return;
@@ -120,71 +149,15 @@ async function runLocalAiInvestigation(job) {
   });
 }
 
-let aiDrainRunning = false;
 async function drainLocalAiQueue() {
-  if (aiDrainRunning || !config.ollamaEnabled || process.env.ENABLE_LOCAL_AI_WORKER === 'false') {
-    return;
-  }
-  aiDrainRunning = true;
-  try {
-    while (memoryAiQueue.length > 0) {
-      const item = memoryAiQueue.shift();
-      const job = item?.payload;
-      if (!job?.incident?.incidentId) continue;
-      try {
-        await runLocalAiInvestigation(job);
-        logger.info('Local AI worker completed incident investigation', {
-          incidentId: job.incident.incidentId
-        });
-      } catch (err) {
-        logger.warn('Local AI worker investigation failed', {
-          incidentId: job.incident.incidentId,
-          message: err.message
-        });
-      }
-    }
-  } finally {
-    aiDrainRunning = false;
-  }
+  return durableAiQueue.drain();
 }
 
-let logDrainRunning = false;
-let logDrainPending = false;
 async function drainLocalLogQueue() {
-  if (typeof dataRepository.claimPendingLocalJobs !== 'function') return;
-  if (logDrainRunning) {
-    logDrainPending = true;
-    return;
-  }
-  logDrainRunning = true;
-  try {
-    do {
-      logDrainPending = false;
-      while (true) {
-        const jobs = dataRepository.claimPendingLocalJobs('log_ingestion', 25);
-        if (jobs.length === 0) break;
-        for (const job of jobs) {
-          try {
-            const { batchItemFailures } = await logProcessor.processSqsEvent({
-              Records: [{ messageId: `sqlite-job-${job.id}`, body: JSON.stringify(job.payload) }]
-            });
-            if (batchItemFailures.length > 0) {
-              dataRepository.failLocalJob(job.id, 'Partial batch failure during log processing');
-            } else {
-              dataRepository.completeLocalJob(job.id);
-            }
-          } catch (err) {
-            dataRepository.failLocalJob(job.id, err.message);
-            logger.error('Local SQLite queue job failed', { jobId: job.id, message: err.message });
-          }
-        }
-      }
-    } while (logDrainPending);
-  } finally {
-    logDrainRunning = false;
-  }
+  await durableLogQueue.drain();
 
-  if (memoryAiQueue.length > 0) {
+  const aiHealth = durableAiQueue.getHealth();
+  if (aiHealth.pending > 0 || aiHealth.processing > 0) {
     setImmediate(() => {
       drainLocalAiQueue().catch((err) =>
         logger.warn('Local AI queue drain error', { message: err.message })
@@ -193,11 +166,19 @@ async function drainLocalLogQueue() {
   }
 }
 
-// Recover any processing or pending local queue jobs from an interrupted run
-if (typeof dataRepository.recoverExpiredLeases === 'function') {
-  dataRepository.recoverExpiredLeases('log_ingestion', { forceAllProcessing: true });
+// Recover expired leases on startup without force-reclaiming valid active leases
+durableLogQueue.recoverExpiredLeases();
+durableAiQueue.recoverExpiredLeases();
+if (typeof dataRepository.reconcileAiStatuses === 'function') {
+  const reconciled = dataRepository.reconcileAiStatuses();
+  logger.info('Reconciled persisted AI statuses on startup', reconciled);
 }
 await drainLocalLogQueue();
+setImmediate(() => {
+  drainLocalAiQueue().catch((err) =>
+    logger.warn('Startup local AI queue drain error', { message: err.message })
+  );
+});
 
 if (typeof dataRepository.runRetentionCleanup === 'function') {
   dataRepository.runRetentionCleanup();
@@ -208,8 +189,8 @@ if (typeof dataRepository.runRetentionCleanup === 'function') {
 }
 
 const healthHandler = buildHealthHandler({ config, logger, sqliteDb: storage.sqliteDb || null });
-const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
-const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
+const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository: localLogSqsAdapter, dynamoRepository: dataRepository });
+const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository: localLogSqsAdapter, dynamoRepository: dataRepository });
 const projectsHandler = buildProjectsHandler({ config, logger, dynamoRepository: dataRepository });
 const queryLogsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository: dataRepository, queryService });
 const queryIncidentsHandler = buildQueryIncidentsHandler({ config, logger, dynamoRepository: dataRepository, queryService });
@@ -249,9 +230,12 @@ const server = http.createServer(async (req, res) => {
   const projectLogsStreamMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/logs\/stream$/);
   const projectLogsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/logs$/);
   const projectIncidentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/incidents$/);
+  const projectOverviewMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/overview$/);
+  const projectInvestigationsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/investigations$/);
   const projectAgentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/agents$/);
   const incidentDetailMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)$/);
   const incidentAnalyzeMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)\/analyze$/);
+  const incidentRetryMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)\/retry$/);
   const publicAnalysisMatch = url.pathname.match(/^\/v1\/incidents\/([^/]+)\/analysis-results$/);
   const internalAnalysisMatch = url.pathname.match(
     /^\/v1\/internal\/incidents\/([^/]+)\/analysis-results$/
@@ -280,22 +264,11 @@ const server = http.createServer(async (req, res) => {
   } else if (req.method === 'POST' && url.pathname === '/v1/ingest/logs') {
     result = await ingestLogsHandler(lambdaEvent);
     if (result.statusCode === 202 && process.env.ENABLE_LOCAL_ASYNC_PIPELINE !== 'false') {
-      const queued = memoryLogQueue.splice(0, memoryLogQueue.length);
-      for (const q of queued) {
-        for (const evt of q.payload?.events || []) {
-          await ensureLocalProject(evt.projectId);
-        }
-        if (typeof dataRepository.enqueueLocalJob === 'function') {
-          dataRepository.enqueueLocalJob('log_ingestion', q.payload);
-        }
-      }
-      if (queued.length > 0) {
-        setImmediate(() => {
-          drainLocalLogQueue().catch((err) =>
-            logger.error('Local async log processor error', { message: err.message })
-          );
-        });
-      }
+      setImmediate(() => {
+        drainLocalLogQueue().catch((err) =>
+          logger.error('Local async log processor error', { message: err.message })
+        );
+      });
     }
   } else if (req.method === 'POST' && url.pathname === '/v1/ingest/heartbeat') {
     result = await ingestHeartbeatHandler(lambdaEvent);
@@ -316,6 +289,28 @@ const server = http.createServer(async (req, res) => {
   } else if (req.method === 'GET' && projectIncidentsMatch) {
     lambdaEvent.pathParameters = { projectId: decodeURIComponent(projectIncidentsMatch[1]) };
     result = await queryIncidentsHandler(lambdaEvent);
+  } else if (req.method === 'GET' && projectOverviewMatch) {
+    try {
+      const userContext = extractUserContext(lambdaEvent, { requireUserAuth: config.requireUserAuth });
+      const projectId = decodeURIComponent(projectOverviewMatch[1]);
+      const data = await queryService.getProjectOverview(projectId, userContext);
+      result = jsonResponse(200, data);
+    } catch (err) {
+      result = handleHandlerError(err, logger);
+    }
+  } else if (req.method === 'GET' && projectInvestigationsMatch) {
+    try {
+      const userContext = extractUserContext(lambdaEvent, { requireUserAuth: config.requireUserAuth });
+      const projectId = decodeURIComponent(projectInvestigationsMatch[1]);
+      const data = await queryService.getProjectInvestigations(
+        projectId,
+        queryStringParameters,
+        userContext
+      );
+      result = jsonResponse(200, data);
+    } catch (err) {
+      result = handleHandlerError(err, logger);
+    }
   } else if (req.method === 'GET' && projectAgentsMatch) {
     lambdaEvent.pathParameters = { projectId: decodeURIComponent(projectAgentsMatch[1]) };
     result = await queryAgentsHandler(lambdaEvent);
@@ -324,39 +319,141 @@ const server = http.createServer(async (req, res) => {
     result = await queryIncidentsHandler(lambdaEvent);
   } else if (req.method === 'POST' && incidentAnalyzeMatch) {
     const targetIncidentId = decodeURIComponent(incidentAnalyzeMatch[1]);
+    const correlationId = ensureCorrelationId(
+      req.headers['x-correlation-id'],
+      crypto.randomUUID()
+    );
+    const requestId = req.headers['x-request-id'] || crypto.randomUUID();
+    const jobId = `ondemand-${crypto.randomUUID().slice(0, 12)}`;
+    const startedAt = Date.now();
+    const apiTrace = createAiTraceLogger({
+      logger,
+      component: 'API',
+      baseContext: { correlationId, requestId, incidentId: targetIncidentId, jobId }
+    });
+
+    apiTrace.info('investigation.request_received', { status: 'started' });
+
+    const incident = await dataRepository.getIncidentById('', targetIncidentId);
+    if (!incident) {
+      apiTrace.warn('investigation.validation_failed', {
+        durationMs: Date.now() - startedAt,
+        errorCode: 'NOT_FOUND',
+        status: 'failed'
+      });
+      result = jsonResponse(404, {
+        error: { code: 'NOT_FOUND', message: `Incident "${targetIncidentId}" not found` }
+      });
+    } else if (!config.ollamaEnabled) {
+      apiTrace.warn('investigation.rejected', {
+        projectId: incident.projectId,
+        durationMs: Date.now() - startedAt,
+        errorCode: 'OLLAMA_DISABLED',
+        status: 'failed'
+      });
+      result = jsonResponse(503, {
+        error: { code: 'OLLAMA_DISABLED', message: 'Local Ollama investigation is disabled' }
+      });
+    } else {
+      const activeJob = storage.sqliteDb?.db
+        ?.prepare(
+          "SELECT jobId, correlationId FROM local_queue_jobs WHERE queueType = 'ai_analysis' AND incidentId = ? AND status IN ('pending', 'processing') ORDER BY id DESC LIMIT 1"
+        )
+        .get(targetIncidentId);
+
+      if (activeJob) {
+        apiTrace.info('investigation.duplicate_active_job', {
+          projectId: incident.projectId,
+          existingJobId: activeJob.jobId
+        });
+        result = jsonResponse(202, {
+          incidentId: targetIncidentId,
+          jobId: activeJob.jobId,
+          correlationId: activeJob.correlationId || correlationId,
+          status: 'queued',
+          duplicate: true
+        });
+      } else {
+        if (typeof dataRepository.updateIncidentAnalysisStatus === 'function') {
+          await dataRepository.updateIncidentAnalysisStatus('', {
+            projectId: incident.projectId,
+            incidentId: incident.incidentId,
+            aiJobStatus: 'queued'
+          });
+        }
+        const enqueued = durableAiQueue.enqueue({
+          schemaVersion: '1.0',
+          jobType: 'INCIDENT_ANALYSIS',
+          jobId,
+          correlationId,
+          requestId,
+          origin: 'manual',
+          enqueuedAt: new Date().toISOString(),
+          incident,
+          evidenceKey: incident.evidenceKey,
+          logs: []
+        });
+        setImmediate(() => {
+          drainLocalAiQueue().catch((err) =>
+            logger.warn('Manual local AI queue drain error', { message: err.message })
+          );
+        });
+        apiTrace.info('investigation.enqueued', {
+          projectId: incident.projectId,
+          durationMs: Date.now() - startedAt,
+          status: 'queued'
+        });
+        result = jsonResponse(202, {
+          incidentId: targetIncidentId,
+          jobId: enqueued.jobId || jobId,
+          correlationId,
+          status: 'queued',
+          duplicate: Boolean(enqueued.duplicate)
+        });
+      }
+    }
+  } else if (req.method === 'POST' && incidentRetryMatch) {
+    const targetIncidentId = decodeURIComponent(incidentRetryMatch[1]);
+    const correlationId = ensureCorrelationId(
+      req.headers['x-correlation-id'],
+      crypto.randomUUID()
+    );
     const incident = await dataRepository.getIncidentById('', targetIncidentId);
     if (!incident) {
       result = jsonResponse(404, {
         error: { code: 'NOT_FOUND', message: `Incident "${targetIncidentId}" not found` }
       });
-    } else if (!config.ollamaEnabled) {
-      result = jsonResponse(503, {
-        error: { code: 'OLLAMA_DISABLED', message: 'Local Ollama investigation is disabled' }
-      });
     } else {
-      try {
-        const analysis = await runLocalAiInvestigation({
-          incident,
-          projectId: incident.projectId
-        });
-        const results = await dataRepository.getAnalysisResultsByIncidentId('', targetIncidentId);
-        result = jsonResponse(200, {
-          incidentId: targetIncidentId,
-          latest: results?.[0] || analysis,
-          results: results?.length ? results : [analysis]
-        });
-      } catch (err) {
-        logger.warn('On-demand local AI investigation failed', {
-          incidentId: targetIncidentId,
-          message: err.message
-        });
-        result = jsonResponse(502, {
-          error: {
-            code: 'AI_INVESTIGATION_FAILED',
-            message: err.message || 'Ollama investigation failed'
-          }
+      const retryJobId = `retry-${crypto.randomUUID().slice(0, 12)}`;
+      if (typeof dataRepository.updateIncidentAnalysisStatus === 'function') {
+        await dataRepository.updateIncidentAnalysisStatus('', {
+          projectId: incident.projectId,
+          incidentId: incident.incidentId,
+          aiJobStatus: 'queued'
         });
       }
+      const enqueued = durableAiQueue.enqueue({
+        schemaVersion: '1.0',
+        jobType: 'INCIDENT_ANALYSIS',
+        jobId: retryJobId,
+        correlationId,
+        origin: 'manual',
+        enqueuedAt: new Date().toISOString(),
+        incident,
+        evidenceKey: incident.evidenceKey,
+        logs: []
+      });
+      setImmediate(() => {
+        drainLocalAiQueue().catch((err) =>
+          logger.warn('Retry local AI queue drain error', { message: err.message })
+        );
+      });
+      result = jsonResponse(202, {
+        incidentId: targetIncidentId,
+        jobId: enqueued.jobId || retryJobId,
+        correlationId,
+        status: 'queued'
+      });
     }
   } else if (req.method === 'GET' && publicAnalysisMatch) {
     lambdaEvent.pathParameters = { incidentId: decodeURIComponent(publicAnalysisMatch[1]) };
@@ -384,6 +481,8 @@ server.listen(config.port, () => {
 
 function shutdown() {
   logger.info('Shutting down local backend server');
+  durableLogQueue.stop();
+  durableAiQueue.stop();
   logStreamService.closeAll();
   server.close(() => {
     storage.close();

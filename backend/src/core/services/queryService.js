@@ -89,6 +89,84 @@ export function createQueryService({ dynamoRepository, config, auditLogger = nul
       return { projectId, incidents: items, count: items.length };
     },
 
+    async getProjectInvestigations(projectId, query = {}, userContext = null) {
+      if (!projectId) throw new ValidationError('projectId is required');
+      await verifyProjectAccess(projectId, userContext, `project:${projectId}:investigations`);
+      const limit = Math.min(Number(query.limit || 50), 100);
+      const offset = Math.max(Number(query.offset || 0), 0);
+      const serviceFilter = query.service ? String(query.service).trim().toLowerCase() : '';
+      const sourceFilter = query.source ? String(query.source).trim().toLowerCase() : '';
+      const statusFilter = query.aiJobStatus ? String(query.aiJobStatus).trim().toLowerCase() : '';
+
+      const allIncidents = await dynamoRepository.queryProjectIncidents(incidentsTable, {
+        projectId,
+        limit: 200
+      });
+
+      const monitoredServicesSet = new Set(allIncidents.map((i) => i.service).filter(Boolean));
+      const summary = {
+        totalIncidents: allIncidents.length,
+        activeIncidents: allIncidents.filter((i) => i.status !== 'resolved').length,
+        queued: allIncidents.filter((i) => ['pending', 'queued'].includes(i.aiJobStatus || 'pending')).length,
+        investigating: allIncidents.filter((i) =>
+          ['collecting_context', 'investigating', 'running'].includes(i.aiJobStatus)
+        ).length,
+        completed: allIncidents.filter((i) => i.aiJobStatus === 'completed').length,
+        failed: allIncidents.filter((i) => ['failed', 'dead_letter'].includes(i.aiJobStatus)).length,
+        monitoredServices: [...monitoredServicesSet]
+      };
+
+      const filtered = allIncidents.filter((inc) => {
+        const incSource = String(inc.source || inc.correlation?.source || '').toLowerCase();
+        if (serviceFilter && String(inc.service || '').toLowerCase() !== serviceFilter) return false;
+        if (sourceFilter && sourceFilter !== 'all' && incSource !== sourceFilter) return false;
+        if (statusFilter && statusFilter !== 'all' && String(inc.aiJobStatus || 'pending').toLowerCase() !== statusFilter) {
+          return false;
+        }
+        return true;
+      });
+
+      const paged = filtered.slice(offset, offset + limit);
+      const investigations = await Promise.all(
+        paged.map(async (inc) => {
+          const analyses =
+            typeof dynamoRepository.getAnalysisResultsByIncidentId === 'function'
+              ? await dynamoRepository.getAnalysisResultsByIncidentId('', inc.incidentId)
+              : [];
+          const latest = analyses[0] || null;
+          return {
+            ...inc,
+            source: inc.source || inc.correlation?.source || 'unknown',
+            aiJobStatus: inc.aiJobStatus || 'pending',
+            origin: latest ? 'automatic' : 'automatic',
+            latestAnalysis: latest
+              ? {
+                  analysisId: latest.analysisId,
+                  summary: latest.summary,
+                  probableRootCause: latest.probableRootCause,
+                  model: latest.model,
+                  provider: latest.provider,
+                  generatedAt: latest.generatedAt,
+                  latencyMs: latest.latencyMs ?? null,
+                  correlationId: latest.correlationId ?? null
+                }
+              : null
+          };
+        })
+      );
+
+      return {
+        projectId,
+        summary,
+        investigations,
+        count: investigations.length,
+        total: filtered.length,
+        offset,
+        limit,
+        hasMore: offset + investigations.length < filtered.length
+      };
+    },
+
     async getIncidentById(incidentId, userContext = null) {
       if (!incidentId) throw new ValidationError('incidentId is required');
       const incident = await dynamoRepository.getIncidentById(incidentsTable, incidentId);

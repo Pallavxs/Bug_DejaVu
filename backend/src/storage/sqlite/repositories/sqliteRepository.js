@@ -2,6 +2,9 @@ function escapeLikePattern(value) {
   return String(value || '').replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+import crypto from 'node:crypto';
+import { sanitizeErrorMessage } from '../../../ai/utils/aiTraceLogger.js';
+
 function safeJsonParse(raw, fallback) {
   if (!raw) return fallback;
   try {
@@ -556,15 +559,29 @@ export function createSqliteRepository({ sqliteDb }) {
       return { saved: true, duplicate: false, item: resultRecord, mode: 'sqlite' };
     },
 
-    async updateIncidentAnalysisStatus(_tableName, { projectId, incidentId, aiJobStatus, analysisId, model }) {
+    async updateIncidentAnalysisStatus(
+      _tableName,
+      { projectId, incidentId, aiJobStatus, analysisId = null, model = null }
+    ) {
       const now = new Date().toISOString();
-      const nextStatus = aiJobStatus === 'completed' ? 'analyzed' : 'open';
+      let nextStatus = 'open';
+      if (aiJobStatus === 'completed') {
+        nextStatus = 'analyzed';
+      } else if (aiJobStatus === 'collecting_context' || aiJobStatus === 'investigating' || aiJobStatus === 'running') {
+        nextStatus = 'investigating';
+      }
+      const analyzedAt = aiJobStatus === 'completed' ? now : null;
 
       db.prepare(`
         UPDATE incidents
-        SET status = ?, aiJobStatus = ?, latestAnalysisId = ?, aiModel = ?, analyzedAt = ?, updatedAt = ?
+        SET status = CASE WHEN status = 'resolved' THEN 'resolved' ELSE ? END,
+            aiJobStatus = ?,
+            latestAnalysisId = COALESCE(?, latestAnalysisId),
+            aiModel = COALESCE(?, aiModel),
+            analyzedAt = COALESCE(?, analyzedAt),
+            updatedAt = ?
         WHERE projectId = ? AND incidentId = ?
-      `).run(nextStatus, aiJobStatus, analysisId, model, now, now, projectId, incidentId);
+      `).run(nextStatus, aiJobStatus, analysisId, model, analyzedAt, now, projectId, incidentId);
 
       return mapIncidentRow(
         db.prepare('SELECT * FROM incidents WHERE projectId = ? AND incidentId = ?').get(projectId, incidentId)
@@ -581,41 +598,185 @@ export function createSqliteRepository({ sqliteDb }) {
     // -------------------------------------------------------------------------
     // Durable Local Queue Jobs (Log Ingestion & AI Jobs)
     // -------------------------------------------------------------------------
-    enqueueLocalJob(queueType, payload) {
+    enqueueLocalJob(queueType, payload, options = {}) {
       const now = new Date().toISOString();
+      const jobId = options.jobId || payload?.jobId || null;
+      const incidentId = options.incidentId || payload?.incident?.incidentId || payload?.incidentId || null;
+      const projectId = options.projectId || payload?.incident?.projectId || payload?.projectId || null;
+      const correlationId = options.correlationId || payload?.correlationId || null;
+      const requestId = options.requestId || payload?.requestId || null;
+      const maxAttempts = Number(options.maxAttempts || 3);
+
       const res = db
         .prepare(
-          'INSERT INTO local_queue_jobs (queueType, payloadJson, status, attempts, leaseExpiresAt, createdAt, updatedAt) VALUES (?, ?, ?, 0, NULL, ?, ?)'
+          `INSERT INTO local_queue_jobs (
+            queueType, payloadJson, status, attempts, maxAttempts, leaseExpiresAt,
+            nextRetryAt, jobId, incidentId, projectId, correlationId, requestId, createdAt, updatedAt
+          ) VALUES (?, ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(queueType, JSON.stringify(payload), 'pending', now, now);
+        .run(
+          queueType,
+          JSON.stringify(payload),
+          maxAttempts,
+          jobId,
+          incidentId,
+          projectId,
+          correlationId,
+          requestId,
+          now,
+          now
+        );
       return Number(res.lastInsertRowid);
     },
 
-    recoverExpiredLeases(queueType, { forceAllProcessing = false, maxAttempts = 3 } = {}) {
+    enqueueDurableAiJob(payload, options = {}) {
+      const now = new Date().toISOString();
+      const jobId = options.jobId || payload?.jobId || crypto.randomUUID();
+      const incidentId = options.incidentId || payload?.incident?.incidentId || payload?.incidentId || null;
+      const projectId = options.projectId || payload?.incident?.projectId || payload?.projectId || null;
+      const correlationId = options.correlationId || payload?.correlationId || null;
+      const requestId = options.requestId || payload?.requestId || null;
+      const maxAttempts = Number(options.maxAttempts || 3);
+
+      return runInTransaction(() => {
+        const existing = db
+          .prepare('SELECT * FROM local_queue_jobs WHERE queueType = ? AND jobId = ?')
+          .get('ai_analysis', jobId);
+        if (existing) {
+          return {
+            id: existing.id,
+            jobId: existing.jobId,
+            duplicate: true,
+            status: existing.status
+          };
+        }
+
+        const res = db
+          .prepare(
+            `INSERT INTO local_queue_jobs (
+              queueType, payloadJson, status, attempts, maxAttempts, leaseExpiresAt,
+              nextRetryAt, jobId, incidentId, projectId, correlationId, requestId, createdAt, updatedAt
+            ) VALUES ('ai_analysis', ?, 'pending', 0, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            JSON.stringify({ ...payload, jobId, correlationId, ...(requestId ? { requestId } : {}) }),
+            maxAttempts,
+            jobId,
+            incidentId,
+            projectId,
+            correlationId,
+            requestId,
+            now,
+            now
+          );
+
+        return {
+          id: Number(res.lastInsertRowid),
+          jobId,
+          duplicate: false,
+          status: 'pending'
+        };
+      });
+    },
+
+    enqueueDurableLogBatch(payload, options = {}) {
+      const now = new Date().toISOString();
+      const events = Array.isArray(payload?.events) ? payload.events : [];
+      const source = payload?.source || events[0]?.source || 'unknown';
+      const projectId = options.projectId || payload?.projectId || events[0]?.projectId || null;
+      const correlationId = options.correlationId || payload?.correlationId || null;
+      const maxAttempts = Number(options.maxAttempts || 3);
+
+      // Deterministic jobId when batch has eventIds so identical retries are idempotent
+      const eventIdsKey = events
+        .map((e) => e?.eventId)
+        .filter(Boolean)
+        .sort()
+        .join(',');
+      const jobId =
+        options.jobId ||
+        payload?.jobId ||
+        (eventIdsKey
+          ? `log-${crypto.createHash('sha256').update(`${source}:${projectId || ''}:${eventIdsKey}`).digest('hex').slice(0, 24)}`
+          : `log-${crypto.randomUUID()}`);
+
+      return runInTransaction(() => {
+        const existing = db
+          .prepare('SELECT * FROM local_queue_jobs WHERE queueType = ? AND jobId = ?')
+          .get('log_ingestion', jobId);
+        if (existing) {
+          return {
+            id: existing.id,
+            jobId: existing.jobId,
+            duplicate: true,
+            status: existing.status
+          };
+        }
+
+        const storedPayload = {
+          ...payload,
+          jobId,
+          source,
+          ...(projectId ? { projectId } : {}),
+          ...(correlationId ? { correlationId } : {})
+        };
+
+        const res = db
+          .prepare(
+            `INSERT INTO local_queue_jobs (
+              queueType, payloadJson, status, attempts, maxAttempts, leaseExpiresAt,
+              nextRetryAt, jobId, incidentId, projectId, correlationId, requestId, createdAt, updatedAt
+            ) VALUES ('log_ingestion', ?, 'pending', 0, ?, NULL, NULL, ?, NULL, ?, ?, NULL, ?, ?)`
+          )
+          .run(
+            JSON.stringify(storedPayload),
+            maxAttempts,
+            jobId,
+            projectId,
+            correlationId,
+            now,
+            now
+          );
+
+        return {
+          id: Number(res.lastInsertRowid),
+          jobId,
+          duplicate: false,
+          status: 'pending'
+        };
+      });
+    },
+
+    recoverExpiredLeases(queueType, { forceAllProcessing = false, maxAttempts } = {}) {
       const nowIso = new Date().toISOString();
       return runInTransaction(() => {
         const whereClause = forceAllProcessing
           ? "queueType = ? AND status = 'processing'"
           : "queueType = ? AND status = 'processing' AND (leaseExpiresAt IS NULL OR leaseExpiresAt <= ?)";
         const params = forceAllProcessing ? [queueType] : [queueType, nowIso];
-        const stuck = db.prepare(`SELECT id, attempts FROM local_queue_jobs WHERE ${whereClause}`).all(...params);
+        const stuck = db.prepare(`SELECT id, jobId, incidentId, correlationId, attempts, maxAttempts FROM local_queue_jobs WHERE ${whereClause}`).all(...params);
 
         let requeued = 0;
         let deadLettered = 0;
+        const recoveredJobs = [];
+
         for (const job of stuck) {
-          if (job.attempts >= maxAttempts) {
+          const limit = maxAttempts !== undefined ? Number(maxAttempts) : Number(job.maxAttempts || 3);
+          if (job.attempts >= limit) {
             db.prepare(
-              "UPDATE local_queue_jobs SET status = 'dead_letter', leaseExpiresAt = NULL, lastError = COALESCE(lastError, 'Lease expired after max attempts'), updatedAt = ? WHERE id = ?"
+              "UPDATE local_queue_jobs SET status = 'dead_letter', leaseExpiresAt = NULL, nextRetryAt = NULL, lastError = COALESCE(lastError, 'Lease expired after max attempts'), updatedAt = ? WHERE id = ?"
             ).run(nowIso, job.id);
             deadLettered += 1;
+            recoveredJobs.push({ id: job.id, jobId: job.jobId, incidentId: job.incidentId, correlationId: job.correlationId, outcome: 'dead_letter' });
           } else {
             db.prepare(
-              "UPDATE local_queue_jobs SET status = 'pending', leaseExpiresAt = NULL, updatedAt = ? WHERE id = ?"
+              "UPDATE local_queue_jobs SET status = 'pending', leaseExpiresAt = NULL, nextRetryAt = NULL, updatedAt = ? WHERE id = ?"
             ).run(nowIso, job.id);
             requeued += 1;
+            recoveredJobs.push({ id: job.id, jobId: job.jobId, incidentId: job.incidentId, correlationId: job.correlationId, outcome: 'requeued' });
           }
         }
-        return { requeued, deadLettered };
+        return { requeued, deadLettered, recoveredJobs };
       });
     },
 
@@ -623,42 +784,143 @@ export function createSqliteRepository({ sqliteDb }) {
       this.recoverExpiredLeases(queueType, { forceAllProcessing: false, maxAttempts });
 
       return runInTransaction(() => {
+        const nowIso = new Date().toISOString();
         const rows = db
           .prepare(
-            "SELECT * FROM local_queue_jobs WHERE queueType = ? AND status = 'pending' ORDER BY id ASC LIMIT ?"
+            `SELECT * FROM local_queue_jobs
+             WHERE queueType = ? AND status = 'pending'
+               AND (nextRetryAt IS NULL OR nextRetryAt <= ?)
+             ORDER BY id ASC LIMIT ?`
           )
-          .all(queueType, limit);
+          .all(queueType, nowIso, limit);
 
-        const nowIso = new Date().toISOString();
         const leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString();
+        const claimed = [];
         for (const row of rows) {
-          db.prepare(
-            "UPDATE local_queue_jobs SET status = 'processing', attempts = attempts + 1, leaseExpiresAt = ?, updatedAt = ? WHERE id = ?"
-          ).run(leaseExpiresAt, nowIso, row.id);
+          const upd = db
+            .prepare(
+              `UPDATE local_queue_jobs
+               SET status = 'processing', attempts = attempts + 1, leaseExpiresAt = ?, nextRetryAt = NULL, updatedAt = ?
+               WHERE id = ? AND status = 'pending'`
+            )
+            .run(leaseExpiresAt, nowIso, row.id);
+
+          if (upd.changes === 1) {
+            claimed.push({
+              id: row.id,
+              jobId: row.jobId || null,
+              incidentId: row.incidentId || null,
+              projectId: row.projectId || null,
+              correlationId: row.correlationId || null,
+              requestId: row.requestId || null,
+              queueType: row.queueType,
+              payload: safeJsonParse(row.payloadJson, {}),
+              attempts: row.attempts + 1,
+              maxAttempts: Number(row.maxAttempts || maxAttempts),
+              leaseExpiresAt
+            });
+          }
         }
 
-        return rows.map((r) => ({
-          id: r.id,
-          queueType: r.queueType,
-          payload: safeJsonParse(r.payloadJson, {}),
-          attempts: r.attempts + 1,
-          leaseExpiresAt
-        }));
+        return claimed;
       });
     },
 
-    completeLocalJob(jobId) {
-      db.prepare(
-        "UPDATE local_queue_jobs SET status = 'completed', leaseExpiresAt = NULL, updatedAt = ? WHERE id = ?"
-      ).run(new Date().toISOString(), jobId);
+    extendLocalJobLease(rowId, leaseMs = 60000) {
+      const nowIso = new Date().toISOString();
+      const leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString();
+      const res = db
+        .prepare(
+          "UPDATE local_queue_jobs SET leaseExpiresAt = ?, updatedAt = ? WHERE id = ? AND status = 'processing'"
+        )
+        .run(leaseExpiresAt, nowIso, rowId);
+      return { extended: res.changes === 1, leaseExpiresAt };
     },
 
-    failLocalJob(jobId, errorMessage, maxAttempts = 3) {
-      const row = db.prepare('SELECT attempts FROM local_queue_jobs WHERE id = ?').get(jobId);
-      const nextStatus = row && row.attempts >= maxAttempts ? 'dead_letter' : 'pending';
+    completeLocalJob(rowId) {
+      db.prepare(
+        "UPDATE local_queue_jobs SET status = 'completed', leaseExpiresAt = NULL, nextRetryAt = NULL, updatedAt = ? WHERE id = ?"
+      ).run(new Date().toISOString(), rowId);
+    },
+
+    failLocalJob(rowId, errorMessage, maxAttempts = 3) {
+      const row = db.prepare('SELECT attempts, maxAttempts FROM local_queue_jobs WHERE id = ?').get(rowId);
+      const limit = Number(row?.maxAttempts || maxAttempts);
+      const nextStatus = row && row.attempts >= limit ? 'dead_letter' : 'pending';
       db.prepare(
         'UPDATE local_queue_jobs SET status = ?, leaseExpiresAt = NULL, lastError = ?, updatedAt = ? WHERE id = ?'
-      ).run(nextStatus, errorMessage, new Date().toISOString(), jobId);
+      ).run(nextStatus, sanitizeErrorMessage(errorMessage), new Date().toISOString(), rowId);
+    },
+
+    retryOrDeadLetterLocalJob(
+      rowId,
+      errorMessage,
+      { retryable = true, maxAttempts = 3, baseDelayMs = 1000, maxDelayMs = 30000, jitterMs = 250 } = {}
+    ) {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const safeErr = sanitizeErrorMessage(errorMessage);
+
+      return runInTransaction(() => {
+        const row = db
+          .prepare('SELECT attempts, maxAttempts FROM local_queue_jobs WHERE id = ?')
+          .get(rowId);
+        if (!row) return { status: 'missing', nextRetryAt: null };
+
+        const limit = Number(row.maxAttempts || maxAttempts);
+        const exhausted = !retryable || row.attempts >= limit;
+        if (exhausted) {
+          db.prepare(
+            "UPDATE local_queue_jobs SET status = 'dead_letter', leaseExpiresAt = NULL, nextRetryAt = NULL, lastError = ?, updatedAt = ? WHERE id = ?"
+          ).run(safeErr, nowIso, rowId);
+          return { status: 'dead_letter', attempts: row.attempts, maxAttempts: limit, nextRetryAt: null };
+        }
+
+        const backoff = Math.min(baseDelayMs * 2 ** Math.max(row.attempts - 1, 0), maxDelayMs);
+        const jitter = jitterMs > 0 ? Math.floor(Math.random() * jitterMs) : 0;
+        const nextRetryAt = new Date(nowMs + backoff + jitter).toISOString();
+
+        db.prepare(
+          "UPDATE local_queue_jobs SET status = 'pending', leaseExpiresAt = NULL, nextRetryAt = ?, lastError = ?, updatedAt = ? WHERE id = ?"
+        ).run(nextRetryAt, safeErr, nowIso, rowId);
+
+        return { status: 'pending', attempts: row.attempts, maxAttempts: limit, nextRetryAt, delayMs: backoff + jitter };
+      });
+    },
+
+    getLocalQueueJob(rowId) {
+      const row = db.prepare('SELECT * FROM local_queue_jobs WHERE id = ?').get(rowId);
+      if (!row) return null;
+      return { ...row, payload: safeJsonParse(row.payloadJson, {}) };
+    },
+
+    getLocalQueueJobByJobId(queueType, jobId) {
+      const row = db
+        .prepare('SELECT * FROM local_queue_jobs WHERE queueType = ? AND jobId = ?')
+        .get(queueType, jobId);
+      if (!row) return null;
+      return { ...row, payload: safeJsonParse(row.payloadJson, {}) };
+    },
+
+    getLocalQueueHealth(queueType) {
+      const counts = { pending: 0, processing: 0, completed: 0, dead_letter: 0 };
+      const rows = db
+        .prepare('SELECT status, COUNT(*) as cnt FROM local_queue_jobs WHERE queueType = ? GROUP BY status')
+        .all(queueType);
+      for (const r of rows) {
+        counts[r.status] = Number(r.cnt);
+      }
+      const nowIso = new Date().toISOString();
+      const expired = db
+        .prepare(
+          "SELECT COUNT(*) as cnt FROM local_queue_jobs WHERE queueType = ? AND status = 'processing' AND (leaseExpiresAt IS NULL OR leaseExpiresAt <= ?)"
+        )
+        .get(queueType, nowIso);
+      return {
+        queueType,
+        ...counts,
+        expiredLeases: Number(expired?.cnt || 0)
+      };
     },
 
     runRetentionCleanup({ nowEpochSec = Math.floor(Date.now() / 1000) } = {}) {

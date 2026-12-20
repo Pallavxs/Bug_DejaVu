@@ -126,6 +126,17 @@ export function validateAiAnalysisResponse(response, { validEventIds = null } = 
     throw new ValidationError('AI analysis response requires a limitations array');
   }
 
+  const timeline = Array.isArray(response.timeline)
+    ? response.timeline
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+          timestamp: typeof item.timestamp === 'string' ? item.timestamp : '',
+          service: typeof item.service === 'string' ? item.service : '',
+          summary: typeof item.summary === 'string' ? item.summary : ''
+        }))
+        .filter((item) => item.summary !== '')
+    : [];
+
   return {
     incidentId: response.incidentId.trim(),
     summary: response.summary.trim(),
@@ -134,6 +145,7 @@ export function validateAiAnalysisResponse(response, { validEventIds = null } = 
     suggestedFixes: suggestedFixes.map((s) => String(s)),
     relatedServices: relatedServices.map((s) => String(s)),
     limitations: limitations.map((s) => String(s)),
+    ...(timeline.length > 0 ? { timeline } : {}),
     hypotheses: Array.isArray(response.hypotheses)
       ? response.hypotheses
       : [

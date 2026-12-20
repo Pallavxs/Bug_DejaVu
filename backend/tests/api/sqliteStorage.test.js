@@ -31,8 +31,8 @@ describe('Dual Storage: SQLite, Migrations, Transactions & Filesystem Evidence',
       const m1 = runSqliteMigrations(sqliteDb);
       const m2 = runSqliteMigrations(sqliteDb);
 
-      assert.equal(m1.currentVersion, 3);
-      assert.deepEqual(m1.newlyApplied, [1, 2, 3]);
+      assert.equal(m1.currentVersion, 4);
+      assert.deepEqual(m1.newlyApplied, [1, 2, 3, 4]);
       assert.deepEqual(m2.newlyApplied, []);
 
       const journal = sqliteDb.db.prepare('PRAGMA journal_mode').get();

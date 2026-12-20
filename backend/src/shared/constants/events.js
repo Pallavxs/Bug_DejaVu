@@ -13,10 +13,14 @@ export const INCIDENT_STATUSES = Object.freeze({
 });
 
 export const AI_JOB_STATUSES = Object.freeze({
+  PENDING: 'pending',
+  COLLECTING_CONTEXT: 'collecting_context',
   QUEUED: 'queued',
+  INVESTIGATING: 'investigating',
   RUNNING: 'running',
   COMPLETED: 'completed',
-  FAILED: 'failed'
+  FAILED: 'failed',
+  DEAD_LETTER: 'dead_letter'
 });
 
 export const API_ENDPOINTS = Object.freeze({

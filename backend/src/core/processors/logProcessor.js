@@ -8,6 +8,7 @@ import {
   classifyIncidentSeverity,
   computeErrorFingerprint,
   isIncidentCandidate,
+  shouldTriggerReinvestigation,
   updateBurstWindow
 } from '../services/incidentDetector.js';
 import { correlateEvents } from '../services/incidentCorrelator.js';
@@ -106,7 +107,7 @@ export function createLogProcessor({
           ...new Set([...(existing.relatedEventIds || []), event.eventId])
         ].slice(-50);
 
-        await dynamoRepository.updateIncidentOccurrence(incidentsTable, {
+        const updatedIncident = await dynamoRepository.updateIncidentOccurrence(incidentsTable, {
           projectId: event.projectId,
           incidentId: existing.incidentId,
           severity: nextSeverity,
@@ -116,13 +117,47 @@ export function createLogProcessor({
           correlation: existing.correlation
         });
 
+        const reinvestigate = shouldTriggerReinvestigation(existing, event, {
+          cooldownMs: config.aiReinvestigateCooldownMs ?? 600000,
+          nextSeverity,
+          burstCount: burstTimestamps.length,
+          burstThreshold: config.incidentBurstThreshold
+        });
+
+        if (reinvestigate.trigger) {
+          if (typeof dynamoRepository.updateIncidentAnalysisStatus === 'function') {
+            await dynamoRepository.updateIncidentAnalysisStatus(incidentsTable, {
+              projectId: event.projectId,
+              incidentId: existing.incidentId,
+              aiJobStatus: 'queued'
+            });
+          }
+          await aiJobPublisher.publishAnalysisJob({
+            incident: { ...(updatedIncident || existing), source: event.source },
+            evidenceKey: existing.evidenceKey,
+            relatedEvents: [event],
+            origin: 'automatic'
+          });
+          logger.info('Triggered automatic AI re-investigation for existing incident', {
+            incidentId: existing.incidentId,
+            reason: reinvestigate.reason,
+            burstCount: burstTimestamps.length
+          });
+        }
+
         logger.info('Deduplicated error into existing incident', {
           incidentId: existing.incidentId,
           fingerprint,
-          burstCount: burstTimestamps.length
+          burstCount: burstTimestamps.length,
+          reinvestigated: reinvestigate.trigger
         });
 
-        return { status: 'deduplicated', eventId: event.eventId, incidentId: existing.incidentId };
+        return {
+          status: 'deduplicated',
+          eventId: event.eventId,
+          incidentId: existing.incidentId,
+          aiTriggered: reinvestigate.trigger
+        };
       }
 
       const recentLogs = await dynamoRepository.queryProjectLogs(logsTable, {
@@ -144,12 +179,14 @@ export function createLogProcessor({
         fingerprint,
         occurrenceCount: 1,
         correlation: {
+          source: event.source,
           signalsSummary: correlation.signalsSummary,
           causalityNote: correlation.causalityNote
         },
         aiJobStatus: 'queued'
       });
 
+      incident.source = event.source;
       incident.burstTimestamps = [event.timestamp];
       incident.firstSeenAt = event.timestamp;
       incident.lastSeenAt = event.timestamp;
@@ -173,7 +210,8 @@ export function createLogProcessor({
       await aiJobPublisher.publishAnalysisJob({
         incident,
         evidenceKey,
-        relatedEvents: [event, ...recentLogs.slice(0, 10)]
+        relatedEvents: [event, ...recentLogs.slice(0, 10)],
+        origin: 'automatic'
       });
 
       logger.info('Created new incident and dispatched AI analysis job', {

@@ -38,7 +38,11 @@ export function buildAnalysisResultsHandler(deps = {}) {
       );
       verifyWorkerAuth(event, expectedWorkerKey);
       const body = parseJsonBody(event);
-      const result = await analysisResultService.submitAnalysisResult(incidentId, body);
+      const headerCorrId = event?.headers?.['x-correlation-id'] || event?.headers?.['X-Correlation-Id'];
+      const result = await analysisResultService.submitAnalysisResult(incidentId, {
+        ...body,
+        ...(headerCorrId && !body?.correlationId ? { correlationId: headerCorrId } : {})
+      });
       return jsonResponse(result.duplicate ? 200 : 201, result);
     } catch (err) {
       return handleHandlerError(err, logger);

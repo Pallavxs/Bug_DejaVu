@@ -2,6 +2,7 @@ import { AuthenticationError, ValidationError } from '../../shared/index.js';
 import { GeminiProvider } from './geminiProvider.js';
 import { DeepSeekProvider } from './deepseekProvider.js';
 import { OllamaProvider } from './ollamaProvider.js';
+import { createAiTraceLogger, sanitizeErrorMessage } from '../utils/aiTraceLogger.js';
 
 export function createAiProviderByName(providerName, config, { fetchImpl = fetch } = {}) {
   const name = String(providerName || '').toLowerCase();
@@ -52,20 +53,36 @@ export function createProviderManager({
   retryBaseDelayMs = 200,
   logger = null
 }) {
-  async function invokeWithRetries(provider, prompt, validateFn) {
+  const baseTrace = createAiTraceLogger({ logger, component: 'PROVIDER' });
+
+  async function invokeWithRetries(provider, prompt, validateFn, trace) {
     let retriesUsed = 0;
     let lastError;
 
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      trace.info('provider.invocation_started', {
+        provider: provider.name,
+        model: provider.model,
+        attempt: attempt + 1,
+        maxRetries
+      });
+
       try {
         const result =
           typeof provider.generateWithMeta === 'function'
-            ? await provider.generateWithMeta(prompt)
-            : { text: await provider.generateStructuredAnalysis(prompt), tokenUsage: null };
+            ? await provider.generateWithMeta(prompt, trace)
+            : { text: await provider.generateStructuredAnalysis(prompt, trace), tokenUsage: null };
 
         const validated = validateFn(result.text, {
           provider: provider.name,
           model: provider.model
+        });
+
+        trace.info('provider.invocation_completed', {
+          provider: provider.name,
+          model: provider.model,
+          retryCount: retriesUsed,
+          status: 'success'
         });
 
         return {
@@ -77,13 +94,41 @@ export function createProviderManager({
         };
       } catch (err) {
         lastError = err;
-        if (isNonFallbackError(err)) {
+        const nonFallback = isNonFallbackError(err);
+        const canRetry = !nonFallback && err.retryable === true && attempt < maxRetries;
+
+        if (nonFallback) {
+          trace.error('provider.non_retryable_failure', {
+            provider: provider.name,
+            model: provider.model,
+            errorCode: err?.code || 'NON_RETRYABLE_ERROR',
+            retryable: false,
+            reason: sanitizeErrorMessage(err)
+          });
           throw err;
         }
-        const canRetry = err.retryable === true && attempt < maxRetries;
-        if (!canRetry) break;
+
+        if (!canRetry) {
+          trace.warn('provider.invocation_failed', {
+            provider: provider.name,
+            model: provider.model,
+            errorCode: err?.code || 'PROVIDER_ERROR',
+            retryable: Boolean(err.retryable),
+            retryCount: retriesUsed,
+            reason: sanitizeErrorMessage(err)
+          });
+          break;
+        }
 
         retriesUsed += 1;
+        trace.warn('provider.retry_scheduled', {
+          provider: provider.name,
+          model: provider.model,
+          retryAttempt: retriesUsed,
+          maxRetries,
+          errorCode: err?.code || 'RETRYABLE_ERROR',
+          retryable: true
+        });
         const delayMs = err.retryDelayMs || retryBaseDelayMs * 2 ** attempt;
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
@@ -94,32 +139,57 @@ export function createProviderManager({
   }
 
   return {
-    async analyze(prompt, validateFn) {
+    async analyze(prompt, validateFn, traceContext = {}) {
       const startedAt = Date.now();
+      const trace = baseTrace.child(traceContext);
+
+      trace.info('provider.selected', {
+        provider: primaryProvider.name,
+        model: primaryProvider.model,
+        fallbackProvider: fallbackProvider?.name || null
+      });
+
       try {
-        const res = await invokeWithRetries(primaryProvider, prompt, validateFn);
+        const res = await invokeWithRetries(primaryProvider, prompt, validateFn, trace);
+        const durationMs = Date.now() - startedAt;
+        trace.info('provider.final_selected', {
+          provider: res.provider,
+          model: res.model,
+          durationMs,
+          fallbackUsed: false,
+          status: 'success'
+        });
         return {
           ...res,
           fallbackUsed: false,
-          latencyMs: Date.now() - startedAt
+          latencyMs: durationMs
         };
       } catch (primaryErr) {
         if (isNonFallbackError(primaryErr) || !fallbackProvider) {
           throw primaryErr;
         }
 
-        logger?.warn?.('Primary AI provider failed; activating fallback provider', {
+        trace.warn('provider.fallback_activated', {
+          provider: fallbackProvider.name,
+          model: fallbackProvider.model,
           primaryProvider: primaryProvider.name,
-          fallbackProvider: fallbackProvider.name,
-          reason: primaryErr.message
+          reason: sanitizeErrorMessage(primaryErr)
         });
 
-        const fallbackRes = await invokeWithRetries(fallbackProvider, prompt, validateFn);
+        const fallbackRes = await invokeWithRetries(fallbackProvider, prompt, validateFn, trace);
+        const durationMs = Date.now() - startedAt;
+        trace.info('provider.final_selected', {
+          provider: fallbackRes.provider,
+          model: fallbackRes.model,
+          durationMs,
+          fallbackUsed: true,
+          status: 'success'
+        });
         return {
           ...fallbackRes,
           retryCount: (primaryErr.retriesUsed || 0) + fallbackRes.retryCount,
           fallbackUsed: true,
-          latencyMs: Date.now() - startedAt
+          latencyMs: durationMs
         };
       }
     }
