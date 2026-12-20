@@ -639,4 +639,135 @@ describe('Phase 4: Frontend Dashboard & Live System Integration', () => {
       document.documentElement.removeAttribute('data-theme');
     }
   });
+
+  it('renders live infrastructure telemetry, loading skeletons, error/retry states, and Refresh All on SettingsPage', async () => {
+    let healthCalls = 0;
+    let shouldFail = true;
+    let releaseDeferred;
+    const deferredHealth = new Promise((r) => {
+      releaseDeferred = r;
+    });
+
+    const fullHealthPayload = {
+      status: 'ok',
+      service: 'btm-backend',
+      environment: 'development',
+      storageProvider: 'sqlite',
+      persistenceAdapter: 'sqlite+filesystem',
+      awsStatus: 'aws-not-configured',
+      timestamp: '2026-12-20T12:00:00.000Z',
+      subsystems: {
+        sqsLogQueue: 'sqlite-local-queue',
+        dynamoHeartbeats: 'sqlite',
+        s3EvidenceBucket: 'local-filesystem',
+        ollama: { configured: true, model: 'qwen2.5-coder:3b', status: 'unavailable' }
+      },
+      configuration: {
+        serviceName: 'btm-backend',
+        environment: 'development',
+        port: 4000,
+        storageProvider: 'sqlite',
+        persistenceAdapter: 'sqlite+filesystem',
+        databaseStatus: 'connected',
+        authentication: { userAuthRequired: false, mode: 'disabled-local' }
+      },
+      services: {
+        aws: { id: 'aws', name: 'AWS Infrastructure', configured: false, connectionStatus: 'not_configured', healthStatus: 'not_configured', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: null, error: null },
+        sqsLogQueue: { id: 'sqsLogQueue', name: 'SQS Log Queue (SQLite Local Queue)', configured: true, connectionStatus: 'connected', healthStatus: 'healthy', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: 2, error: null },
+        dynamoHeartbeats: { id: 'dynamoHeartbeats', name: 'Agent Heartbeats (SQLite)', configured: true, connectionStatus: 'connected', healthStatus: 'healthy', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: 1, error: null },
+        s3EvidenceBucket: { id: 's3EvidenceBucket', name: 'Evidence Store (Local Filesystem)', configured: true, connectionStatus: 'connected', healthStatus: 'healthy', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: 3, error: null },
+        database: { id: 'database', name: 'SQLite Database', configured: true, connectionStatus: 'connected', healthStatus: 'healthy', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: 4, error: null },
+        ollama: { id: 'ollama', name: 'Local Ollama', configured: true, connectionStatus: 'disconnected', healthStatus: 'unavailable', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: 15, error: 'Connection refused at localhost:11434' },
+        redis: { id: 'redis', name: 'Redis', configured: false, connectionStatus: 'not_configured', healthStatus: 'not_configured', checkedAt: '2026-12-20T12:00:00.000Z', responseTimeMs: null, error: null }
+      },
+      system: {
+        appVersion: '0.1.0',
+        backendVersion: '0.1.0',
+        nodeVersion: 'v24.14.0',
+        platform: 'win32 (x64)',
+        uptimeSeconds: 3665,
+        memory: { rssBytes: 104857600, heapUsedBytes: 52428800, heapTotalBytes: 67108864 },
+        cpu: { cores: 8, model: 'Test CPU', processCpuUsage: { user: 120000, system: 45000 } }
+      },
+      logging: {
+        defaultLogLevel: 'info',
+        retentionDays: 30,
+        maxEventBytes: 32768,
+        maxMessageBytes: 16384,
+        collectorMaxBufferSize: 500,
+        collectorFlushIntervalMs: 5000,
+        storageStats: { totalLogs: 42, databaseSizeBytes: 262144 }
+      },
+      ai: {
+        primaryProvider: 'ollama',
+        fallbackProvider: 'deepseek',
+        activeModel: 'qwen2.5-coder:3b',
+        workerEnabledLocally: true,
+        ollama: {
+          enabled: true,
+          baseUrl: 'http://localhost:11434',
+          model: 'qwen2.5-coder:3b',
+          status: 'unavailable',
+          modelAvailable: false,
+          installedModels: []
+        },
+        investigationStats: { completed: 3, queued: 1, running: 0, failed: 0 }
+      }
+    };
+
+    const fetchMock = createFetchMock({
+      'GET /v1/projects': { body: { projects: [], count: 0 } },
+      'GET /v1/health': async (url) => {
+        healthCalls += 1;
+        if (healthCalls === 1) {
+          await deferredHealth;
+        }
+        if (shouldFail) {
+          return { status: 503, body: { error: { message: 'Service temporarily unavailable' } } };
+        }
+        const deep = new URL(url).searchParams.get('deep');
+        return {
+          body: {
+            ...fullHealthPayload,
+            probeMode: deep === 'true' ? 'deep' : 'standard'
+          }
+        };
+      }
+    });
+
+    renderApp(['/settings'], fetchMock);
+
+    // Loading skeleton shown before initial health resolves
+    await waitFor(() => {
+      assert.ok(screen.getByLabelText('Loading infrastructure status'));
+    });
+
+    // Resolve first health check as failure -> error banner + Retry button shown
+    releaseDeferred();
+    await waitFor(() => {
+      assert.ok(screen.getByText('Backend Health Check Failed'));
+      assert.ok(screen.getByRole('button', { name: 'Retry' }));
+    });
+
+    // Retry succeeds -> renders real backend metrics and honest unavailable/not configured badges
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => {
+      assert.ok(screen.getByText('SQLite Database'));
+      assert.ok(screen.getByText('Connection refused at localhost:11434'));
+      assert.ok(screen.getByText('v24.14.0 · win32 (x64)'));
+      assert.ok(screen.getByText('1h 1m 5s'));
+      assert.ok(screen.getByText('42 logs (256.0 KB DB)'));
+      assert.ok(screen.getByText('3 completed · 1 queued · 0 failed'));
+      assert.ok(screen.getByText('ollama (fallback: deepseek)'));
+    });
+
+    // Refresh All triggers deep probe
+    const callsBeforeRefresh = healthCalls;
+    fireEvent.click(screen.getByRole('button', { name: /Refresh All/i }));
+    await waitFor(() => {
+      assert.ok(healthCalls > callsBeforeRefresh);
+    });
+  });
 });

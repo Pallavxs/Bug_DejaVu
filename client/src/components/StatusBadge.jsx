@@ -18,6 +18,8 @@ const VARIANT_CLASSES = {
   healthy: SUCCESS_BADGE,
   connected: SUCCESS_BADGE,
   available: SUCCESS_BADGE,
+  online: SUCCESS_BADGE,
+  enabled: SUCCESS_BADGE,
   resolved: SUCCESS_BADGE,
   sqlite: SUCCESS_BADGE,
   'sqlite+filesystem': SUCCESS_BADGE,
@@ -34,6 +36,8 @@ const VARIANT_CLASSES = {
   warn: WARNING_BADGE,
   warning: WARNING_BADGE,
   degraded: WARNING_BADGE,
+  local_mode: WARNING_BADGE,
+  'local-mode': WARNING_BADGE,
   'local-fallback': WARNING_BADGE,
   'local-memory-fallback': WARNING_BADGE,
   open: ERROR_BADGE,
@@ -41,17 +45,20 @@ const VARIANT_CLASSES = {
   failed: ERROR_BADGE,
   disconnected: ERROR_BADGE,
   unavailable: ERROR_BADGE,
+  offline: ERROR_BADGE,
   fatal: CRITICAL_BADGE,
   critical: CRITICAL_BADGE,
   debug: NEUTRAL_BADGE,
   disabled: NEUTRAL_BADGE,
   'aws-not-configured': NEUTRAL_BADGE,
   'not configured': NEUTRAL_BADGE,
+  not_configured: NEUTRAL_BADGE,
   'coming soon': NEUTRAL_BADGE
 };
 
 export function StatusBadge({ value, label }) {
-  const display = label || value || 'unknown';
+  const rawDisplay = label || value || 'unknown';
+  const display = typeof rawDisplay === 'string' ? rawDisplay.replace(/_/g, ' ') : rawDisplay;
   const key = String(value || 'unknown').toLowerCase();
   const classes = VARIANT_CLASSES[key] || NEUTRAL_BADGE;
 

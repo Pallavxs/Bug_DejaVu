@@ -7,11 +7,21 @@ import { jsonResponse } from '../api/httpResponse.js';
 export function buildHealthHandler(deps = {}) {
   const config = deps.config || loadBackendConfig();
   const logger = deps.logger || createLogger(config.serviceName, config.logLevel);
-  const healthService = deps.healthService || createHealthService({ config });
+  const healthService =
+    deps.healthService ||
+    createHealthService({
+      config,
+      sqliteDb: deps.sqliteDb || null,
+      sqsClient: deps.sqsClient || null,
+      dynamoClient: deps.dynamoClient || null,
+      s3Client: deps.s3Client || null
+    });
 
-  return async function healthHandler() {
+  return async function healthHandler(event = {}) {
     try {
-      const result = await healthService.getHealth();
+      const deepParam = event?.queryStringParameters?.deep;
+      const deep = deepParam === 'true' || deepParam === '1';
+      const result = await healthService.getHealth({ deep });
       return jsonResponse(200, result);
     } catch (err) {
       return handleHandlerError(err, logger);

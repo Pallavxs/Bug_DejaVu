@@ -24,3 +24,37 @@ export function isStale(isoString, thresholdMs = 30000) {
   const ms = Date.now() - new Date(isoString).getTime();
   return !Number.isNaN(ms) && ms > thresholdMs;
 }
+
+export function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '—';
+  const num = Number(bytes);
+  if (num < 1024) return `${num} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = num / 1024;
+  let unitIdx = 0;
+  while (val >= 1024 && unitIdx < units.length - 1) {
+    val /= 1024;
+    unitIdx += 1;
+  }
+  return `${val.toFixed(1)} ${units[unitIdx]}`;
+}
+
+export function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return '—';
+  const total = Math.max(0, Math.floor(Number(seconds)));
+  const days = Math.floor(total / 86400);
+  const hrs = Math.floor((total % 86400) / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const parts = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hrs > 0 || days > 0) parts.push(`${hrs}h`);
+  if (mins > 0 || hrs > 0 || days > 0) parts.push(`${mins}m`);
+  parts.push(`${secs}s`);
+  return parts.join(' ');
+}
+
+export function formatLatency(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return '—';
+  return `${Math.round(Number(ms))} ms`;
+}

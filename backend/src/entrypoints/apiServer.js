@@ -207,7 +207,7 @@ if (typeof dataRepository.runRetentionCleanup === 'function') {
   retentionTimer.unref?.();
 }
 
-const healthHandler = buildHealthHandler({ config, logger });
+const healthHandler = buildHealthHandler({ config, logger, sqliteDb: storage.sqliteDb || null });
 const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
 const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
 const projectsHandler = buildProjectsHandler({ config, logger, dynamoRepository: dataRepository });
