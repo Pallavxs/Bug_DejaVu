@@ -22,7 +22,7 @@ samconfig.toml.bak
 # Logs
 *.log
 npm-debug.log*
-logs/
+/logs/
 
 # Local SQLite database & evidence files
 data/
