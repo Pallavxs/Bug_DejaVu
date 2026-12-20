@@ -4,13 +4,56 @@ import { StateBanner } from '../../components/StateBanner.jsx';
 import { CopyButton } from '../../components/CopyButton.jsx';
 import { formatTimestamp } from '../../utils/formatters.js';
 
+export function formatStructuredError(err) {
+  if (!err) return '';
+  if (typeof err === 'string') return err;
+  const code = err.code || '';
+  const status = Number(err.status || 0);
+  if (code === 'OFFLINE') {
+    return 'Your browser appears to be offline. Reconnect to the network and retry.';
+  }
+  if (code === 'ABORTED') {
+    return 'The request was cancelled before completion.';
+  }
+  if (code === 'TIMEOUT') {
+    return `Request timed out waiting for the backend or AI provider (${err.message || 'timeout'}).`;
+  }
+  if (code === 'NETWORK_ERROR' || status === 0) {
+    return 'Backend API is unreachable or blocked by CORS. Verify the backend server is running.';
+  }
+  if (status === 401) {
+    return `Authentication required (HTTP 401): ${err.message || 'Unauthorized'}`;
+  }
+  if (status === 403) {
+    return `Access denied (HTTP 403): ${err.message || 'Forbidden'}`;
+  }
+  if (status === 404) {
+    return `Resource not found (HTTP 404): ${err.message || 'Not found'}`;
+  }
+  if (status === 429) {
+    return `Rate limited (HTTP 429): ${err.message || 'Too many requests; retry shortly'}`;
+  }
+  if (status === 503) {
+    return `Service unavailable (HTTP 503): ${err.message || 'AI provider or backend unavailable'}`;
+  }
+  if (status >= 400 && status < 500) {
+    return `Request rejected (HTTP ${status}): ${err.message || 'Bad request'}`;
+  }
+  if (status >= 500) {
+    return `Backend or AI provider error (HTTP ${status}): ${err.message || 'Internal error'}`;
+  }
+  return err.message || 'Unknown error';
+}
+
 export function AnalysisResultPanel({
   analysis,
+  aiJobStatus = 'pending',
   status,
   error,
   runningStatus,
   runningError,
-  onRunAnalysis
+  onRunAnalysis,
+  onRetryAnalysis
 }) {
   if (status === 'loading') {
     return (
@@ -20,35 +63,67 @@ export function AnalysisResultPanel({
     );
   }
 
-  if (error) {
-    return <StateBanner type="error" title="Failed to load AI analysis" message={error} />;
+  if (error && !analysis) {
+    return (
+      <StateBanner
+        type="error"
+        title="Unable to load AI investigation details"
+        message={formatStructuredError(error)}
+      />
+    );
   }
 
   if (!analysis) {
+    const isFailed = aiJobStatus === 'failed' || aiJobStatus === 'dead_letter';
+    const isActive =
+      aiJobStatus === 'queued' ||
+      aiJobStatus === 'collecting_context' ||
+      aiJobStatus === 'investigating' ||
+      aiJobStatus === 'running';
+
     return (
       <div className="space-y-4">
         {runningError && (
-          <StateBanner type="error" title="AI Investigation Failed" message={runningError} />
+          <StateBanner type="error" title="AI Investigation Failed" message={formatStructuredError(runningError)} />
         )}
         <Card
           title="AI Investigation"
-          subtitle="No persisted analysis result available yet"
+          subtitle={
+            isFailed
+              ? `Investigation ${aiJobStatus === 'dead_letter' ? 'moved to dead-letter queue' : 'failed'}`
+              : isActive
+                ? `Investigation in progress (${aiJobStatus.replace('_', ' ')})`
+                : 'No persisted analysis result available yet'
+          }
           action={
-            onRunAnalysis && (
+            isFailed && onRetryAnalysis ? (
               <button
                 type="button"
-                disabled={runningStatus === 'loading'}
-                onClick={onRunAnalysis}
-                className="rounded-lg bg-[var(--bdv-accent)] px-3 py-1.5 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+                onClick={onRetryAnalysis}
+                className="rounded-lg bg-[var(--bdv-accent)] px-3 py-1.5 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] cursor-pointer transition-colors"
               >
-                {runningStatus === 'loading' ? 'Investigating with Ollama...' : 'Run AI Investigation'}
+                Retry Investigation
               </button>
+            ) : (
+              onRunAnalysis && (
+                <button
+                  type="button"
+                  disabled={runningStatus === 'loading'}
+                  onClick={onRunAnalysis}
+                  className="rounded-lg bg-[var(--bdv-accent)] px-3 py-1.5 text-xs font-medium text-[var(--bdv-accent-contrast)] hover:bg-[var(--bdv-accent-hover)] disabled:opacity-50 cursor-pointer transition-colors"
+                >
+                  {runningStatus === 'loading' ? 'Investigating with Ollama...' : 'Run AI Investigation'}
+                </button>
+              )
             )
           }
         >
           <p className="text-xs text-[var(--bdv-text-muted)]">
-            Analysis unavailable. Click <strong>Run AI Investigation</strong> to analyze this incident
-            with local Ollama, or wait for the AI worker to submit structured results.
+            {isFailed
+              ? 'The automatic AI investigation failed. Click Retry Investigation to re-queue it, or Run AI Investigation to execute immediately.'
+              : isActive
+                ? `This incident is currently in stage "${aiJobStatus}". The page polls every 5s and will display the report automatically once persisted.`
+                : 'No analysis result is persisted yet. Automatic investigation will enqueue when triggered, or you can run it manually.'}
           </p>
         </Card>
       </div>
@@ -57,6 +132,9 @@ export function AnalysisResultPanel({
 
   return (
     <div className="space-y-4">
+      {runningError && (
+        <StateBanner type="error" title="Re-investigation Failed" message={formatStructuredError(runningError)} />
+      )}
       <StateBanner
         type="info"
         title="AI Hypothesis — Human Verification Required"

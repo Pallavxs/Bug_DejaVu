@@ -46,7 +46,7 @@ export class OllamaProvider extends BaseAiProvider {
     baseUrl = 'http://localhost:11434',
     model = 'qwen2.5-coder:3b',
     connectTimeoutMs = 5000,
-    requestTimeoutMs = 30000,
+    requestTimeoutMs = 60000,
     timeoutMs = null,
     maxRetries = 2,
     retryBaseDelayMs = 250,
@@ -166,6 +166,8 @@ export class OllamaProvider extends BaseAiProvider {
         const timeoutErr = new ExternalServiceError(
           `Ollama request timed out after ${this.requestTimeoutMs}ms`
         );
+        timeoutErr.code = 'AI_TIMEOUT';
+        timeoutErr.isTimeout = true;
         timeoutErr.retryable = true;
         throw timeoutErr;
       }

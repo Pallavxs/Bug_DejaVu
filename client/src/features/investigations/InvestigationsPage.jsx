@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Card } from '../../components/Card.jsx';
 import { StatusBadge } from '../../components/StatusBadge.jsx';
@@ -24,29 +24,47 @@ export function InvestigationsPage() {
     status,
     error,
     runningStatus,
-    runningError
+    runningError,
+    retryingByIncidentId = {}
   } = useSelector((state) => state.investigations);
 
   const [selectedId, setSelectedId] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [serviceFilter, setServiceFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [offset, setOffset] = useState(0);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    setOffset(0);
+  }, [selectedProjectId, sourceFilter, serviceFilter, statusFilter]);
 
   useEffect(() => {
     if (!selectedProjectId) return undefined;
+    let cancelled = false;
     const params = {
       limit: 50,
+      offset,
       ...(sourceFilter !== 'all' ? { source: sourceFilter } : {}),
       ...(serviceFilter ? { service: serviceFilter } : {}),
       ...(statusFilter !== 'all' ? { aiJobStatus: statusFilter } : {})
     };
-    const refresh = () => {
-      dispatch(loadProjectInvestigations({ projectId: selectedProjectId, params }));
+    const refresh = async () => {
+      if (inFlightRef.current || cancelled) return;
+      inFlightRef.current = true;
+      try {
+        await dispatch(loadProjectInvestigations({ projectId: selectedProjectId, params }));
+      } finally {
+        inFlightRef.current = false;
+      }
     };
     refresh();
     const timer = setInterval(refresh, 5000);
-    return () => clearInterval(timer);
-  }, [dispatch, selectedProjectId, sourceFilter, serviceFilter, statusFilter]);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [dispatch, selectedProjectId, sourceFilter, serviceFilter, statusFilter, offset]);
 
   const activeIncidentId =
     selectedId && feedItems.some((item) => item.incidentId === selectedId)
@@ -113,7 +131,11 @@ export function InvestigationsPage() {
       </div>
 
       {feedError && (
-        <StateBanner type="error" title="Investigation feed error" message={feedError} />
+        <StateBanner
+          type="error"
+          title="Investigation feed error"
+          message={typeof feedError === 'string' ? feedError : feedError.message || 'Failed to load investigation feed'}
+        />
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -219,13 +241,16 @@ export function InvestigationsPage() {
                         {canRetry && (
                           <button
                             type="button"
+                            disabled={Boolean(retryingByIncidentId[inc.incidentId])}
                             onClick={(e) => {
                               e.stopPropagation();
-                              dispatch(retryInvestigation(inc.incidentId));
+                              if (!retryingByIncidentId[inc.incidentId]) {
+                                dispatch(retryInvestigation(inc.incidentId));
+                              }
                             }}
-                            className="rounded border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--bdv-accent-text)] hover:bg-[var(--bdv-surface-hover)] cursor-pointer"
+                            className="rounded border border-[var(--bdv-border)] bg-[var(--bdv-surface)] px-2 py-0.5 text-[10px] font-medium text-[var(--bdv-accent-text)] hover:bg-[var(--bdv-surface-hover)] disabled:opacity-50 cursor-pointer"
                           >
-                            Retry
+                            {retryingByIncidentId[inc.incidentId] ? 'Retrying...' : 'Retry'}
                           </button>
                         )}
                       </div>
@@ -263,11 +288,13 @@ export function InvestigationsPage() {
 
               <AnalysisResultPanel
                 analysis={byIncidentId[activeIncidentId]?.latest || null}
+                aiJobStatus={selectedIncident.aiJobStatus || 'pending'}
                 status={status}
                 error={error}
                 runningStatus={runningStatus}
                 runningError={runningError}
                 onRunAnalysis={() => dispatch(runIncidentAnalysis(activeIncidentId))}
+                onRetryAnalysis={() => dispatch(retryInvestigation(activeIncidentId))}
               />
             </>
           ) : (

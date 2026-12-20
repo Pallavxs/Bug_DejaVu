@@ -120,8 +120,14 @@ export function loadAiWorkerConfig(env = process.env) {
     deepseekModel: env.DEEPSEEK_MODEL || '',
     deepseekApiKeySecretArn: env.DEEPSEEK_API_KEY_SECRET_ARN || '',
     connectTimeoutMs: Number(env.AI_CONNECT_TIMEOUT_MS || 5000),
-    requestTimeoutMs: Number(env.AI_REQUEST_TIMEOUT_MS || 30000),
+    requestTimeoutMs: Number(env.OLLAMA_TIMEOUT_MS || env.AI_REQUEST_TIMEOUT_MS || 60000),
     maxRetries: Number(env.AI_MAX_RETRIES || 2),
+    aiWorkerConcurrency: Math.max(1, Number(env.AI_WORKER_CONCURRENCY || 1)),
+    aiQueueLeaseMs: Math.max(
+      Number(env.AI_QUEUE_LEASE_MS || 0),
+      Number(env.OLLAMA_TIMEOUT_MS || env.AI_REQUEST_TIMEOUT_MS || 60000) + 30000,
+      90000
+    ),
     contextMaxLogs: Number(env.CONTEXT_MAX_LOGS || 30),
     contextWindowMinutes: Number(env.CONTEXT_WINDOW_MINUTES || 30),
     awsRegion: env.AWS_REGION || 'us-east-1',

@@ -13,7 +13,11 @@ export async function apiRequest(path, options = {}, fetchImpl = fetch) {
   const url = `${API_CONFIG.BASE_URL}${path}`;
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? API_CONFIG.TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   try {
     const response = await fetchImpl(url, {
@@ -33,7 +37,7 @@ export async function apiRequest(path, options = {}, fetchImpl = fetch) {
         payload?.error?.message || `Request failed with status ${response.status}`,
         {
           status: response.status,
-          code: payload?.error?.code || 'HTTP_ERROR'
+          code: payload?.error?.code || `HTTP_${response.status}`
         }
       );
     }
@@ -42,9 +46,17 @@ export async function apiRequest(path, options = {}, fetchImpl = fetch) {
   } catch (err) {
     if (err instanceof ApiClientError) throw err;
     if (err?.name === 'AbortError') {
-      throw new ApiClientError(`Request timed out after ${timeoutMs}ms`, { code: 'TIMEOUT' });
+      if (timedOut) {
+        throw new ApiClientError(`Request timed out after ${timeoutMs}ms`, { code: 'TIMEOUT' });
+      }
+      throw new ApiClientError('Request was cancelled before completion', { code: 'ABORTED' });
     }
-    throw new ApiClientError(err?.message || 'Network request failed', { code: 'NETWORK_ERROR' });
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new ApiClientError('Browser is offline', { code: 'OFFLINE' });
+    }
+    throw new ApiClientError(err?.message || 'Network or CORS request failed', {
+      code: 'NETWORK_ERROR'
+    });
   } finally {
     clearTimeout(timer);
   }

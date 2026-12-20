@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Card } from '../../components/Card.jsx';
@@ -7,6 +7,7 @@ import { StateBanner } from '../../components/StateBanner.jsx';
 import { loadProjectIncidents } from '../incidents/incidentsSlice.js';
 import { loadProjectLogs } from '../logs/logsSlice.js';
 import { loadProjectAgents } from '../agents/agentsSlice.js';
+import { fetchProjectOverview } from '../../services/project.service.js';
 import { usePolling } from '../../hooks/usePolling.js';
 import { formatRelativeTime, formatTimestamp, isStale } from '../../utils/formatters.js';
 
@@ -29,29 +30,33 @@ export function OverviewPage() {
   const { items: logs, nextToken } = useSelector((state) => state.logs);
   const { items: agents } = useSelector((state) => state.agents);
   const health = useSelector((state) => state.health);
+  const [overview, setOverview] = useState(null);
 
   const refreshAll = useCallback(async () => {
     if (!selectedProjectId) return;
-    await Promise.all([
+    const [, , , overviewRes] = await Promise.all([
       dispatch(loadProjectIncidents({ projectId: selectedProjectId, params: { limit: 50 } })),
       dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 50 }, ignoreSourceCheck: true })),
-      dispatch(loadProjectAgents(selectedProjectId))
+      dispatch(loadProjectAgents(selectedProjectId)),
+      fetchProjectOverview(selectedProjectId).catch(() => null)
     ]);
+    if (overviewRes) setOverview(overviewRes);
   }, [dispatch, selectedProjectId]);
 
   useEffect(() => {
+    setOverview(null);
     refreshAll();
   }, [refreshAll]);
 
   usePolling(refreshAll, 5000, Boolean(selectedProjectId));
 
-  const activeIncidents = incidents.filter((i) => i.status !== 'resolved');
-  const criticalIncidents = incidents.filter(
-    (i) => i.severity === 'fatal' || i.severity === 'error'
-  );
-  const healthyAgents = agents.filter(
-    (a) => a.status === 'healthy' && !isStale(a.updatedAt || a.timestamp, 90000)
-  );
+  const activeIncidents = incidents.filter((i) => i.status === 'open' || i.status === 'investigating');
+  const criticalIncidents = incidents.filter((i) => i.severity === 'fatal');
+  const healthyAgents = agents.filter((a) => {
+    const state = a.computedHealth?.state;
+    if (state) return state === 'connected' || state === 'degraded';
+    return (a.status === 'healthy' || a.status === 'degraded') && !isStale(a.updatedAt || a.timestamp, 90000);
+  });
 
   // Build service health map from real incidents + logs
   const serviceMap = new Map();
@@ -100,27 +105,27 @@ export function OverviewPage() {
       <div className="grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
         <MetricCard
           label="Total Incidents"
-          value={selectedProjectId ? incidents.length : '—'}
-          hint={selectedProjectId ? 'In selected project' : 'Select project'}
+          value={selectedProjectId ? (overview?.totalIncidents ?? incidents.length) : '—'}
+          hint={selectedProjectId ? 'Persisted in project' : 'Select project'}
         />
         <MetricCard
           label="Active Incidents"
-          value={selectedProjectId ? activeIncidents.length : '—'}
+          value={selectedProjectId ? (overview?.activeIncidents ?? activeIncidents.length) : '—'}
           hint="Open / investigating"
         />
         <MetricCard
           label="Critical Incidents"
-          value={selectedProjectId ? criticalIncidents.length : '—'}
-          hint="Error or fatal"
+          value={selectedProjectId ? (overview?.criticalIncidents ?? criticalIncidents.length) : '—'}
+          hint="Fatal severity"
         />
         <MetricCard
           label="Recent Logs"
-          value={selectedProjectId ? `${logs.length}${nextToken ? '+' : ''}` : '—'}
-          hint="Loaded window"
+          value={selectedProjectId ? (overview?.recentLogs ?? `${logs.length}${nextToken ? '+' : ''}`) : '—'}
+          hint={overview ? `${overview.totalLogs} total stored` : 'Loaded window'}
         />
         <MetricCard
           label="Connected Projects"
-          value={projects.length}
+          value={overview?.totalProjects ?? projects.length}
           hint="Registered"
         />
         <MetricCard
@@ -128,11 +133,11 @@ export function OverviewPage() {
           value={
             !selectedProjectId
               ? '—'
-              : agents.length === 0
+              : (overview?.agentSummary?.total ?? agents.length) === 0
                 ? 'Unavailable'
-                : `${healthyAgents.length}/${agents.length} online`
+                : `${overview?.agentSummary?.online ?? healthyAgents.length}/${overview?.agentSummary?.total ?? agents.length} online`
           }
-          hint={agents.length === 0 ? 'No heartbeats yet' : 'Based on 90s freshness'}
+          hint={(overview?.agentSummary?.total ?? agents.length) === 0 ? 'No heartbeats yet' : 'Based on 90s freshness'}
         />
       </div>
 

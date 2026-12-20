@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Card } from '../../components/Card.jsx';
@@ -35,15 +35,29 @@ export function SourcesPage() {
   const { items: agents } = useSelector((state) => state.agents);
   const { items: logs, facets } = useSelector((state) => state.logs);
 
+  const inFlightRef = useRef(false);
+
   useEffect(() => {
     if (!selectedProjectId) return undefined;
-    const refresh = () => {
-      dispatch(loadProjectAgents(selectedProjectId));
-      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 }, ignoreSourceCheck: true }));
+    let cancelled = false;
+    const refresh = async () => {
+      if (inFlightRef.current || cancelled) return;
+      inFlightRef.current = true;
+      try {
+        await Promise.all([
+          dispatch(loadProjectAgents(selectedProjectId)),
+          dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 }, ignoreSourceCheck: true }))
+        ]);
+      } finally {
+        inFlightRef.current = false;
+      }
     };
     refresh();
     const timer = setInterval(refresh, 10000);
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [dispatch, selectedProjectId]);
 
   function getSourceState(def) {
@@ -62,12 +76,16 @@ export function SourcesPage() {
     const matchingAgents = agents
       .filter((a) => (a.connectors || []).includes(def.id) || a.connectorHealth?.[def.id])
       .slice()
-      .sort((a, b) =>
-        String(b.updatedAt || b.timestamp || '').localeCompare(String(a.updatedAt || a.timestamp || ''))
-      );
+      .sort((a, b) => {
+        const aFreshConnected = !isStale(a.updatedAt || a.timestamp, 90000) && Boolean(a.connectorHealth?.[def.id]?.connected);
+        const bFreshConnected = !isStale(b.updatedAt || b.timestamp, 90000) && Boolean(b.connectorHealth?.[def.id]?.connected);
+        if (aFreshConnected !== bFreshConnected) return bFreshConnected ? 1 : -1;
+        return String(b.updatedAt || b.timestamp || '').localeCompare(String(a.updatedAt || a.timestamp || ''));
+      });
     const latestAgent = matchingAgents[0] || null;
     const latestLog = logs.find((l) => l.source === def.id) || null;
     const connHealth = latestAgent?.connectorHealth?.[def.id] || null;
+    const computedConn = latestAgent?.computedHealth?.connectors?.[def.id] || null;
     const ingestedCount = facets?.countsBySource?.[def.id] ?? 0;
 
     if (!latestAgent) {
@@ -83,17 +101,19 @@ export function SourcesPage() {
     }
 
     const hbTime = latestAgent.updatedAt || latestAgent.timestamp;
-    const hbStale = !hbTime || isStale(hbTime, 90000);
-    const isSourceConnected = connHealth
-      ? Boolean(connHealth.connected)
-      : (latestAgent.connectors || []).includes(def.id);
+    const hbStale = latestAgent.computedHealth ? latestAgent.computedHealth.stale : !hbTime || isStale(hbTime, 90000);
+    const isSourceConnected = computedConn
+      ? computedConn.connected
+      : connHealth
+        ? Boolean(connHealth.connected)
+        : (latestAgent.connectors || []).includes(def.id);
     const connected = isSourceConnected && !hbStale;
 
     let reason = null;
     if (hbStale) {
       reason = 'Agent heartbeat stale (>90s)';
     } else if (!isSourceConnected) {
-      reason = connHealth?.lastError || 'Connector reporting disconnected';
+      reason = computedConn?.reason || connHealth?.lastError || 'Connector reporting disconnected';
     }
 
     let detail = null;

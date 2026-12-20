@@ -28,3 +28,4 @@ export { matchesLogFilters, buildLogFacets } from './utils/logFilters.js';
 export { validateIncident, createIncidentRecord } from './schemas/incidentSchema.js';
 export { validateAiAnalysisResponse } from './schemas/aiAnalysisSchema.js';
 export { validateHeartbeat } from './schemas/heartbeatSchema.js';
+export { computeAgentHealth, DEFAULT_HEARTBEAT_STALE_MS } from './utils/heartbeatHealth.js';

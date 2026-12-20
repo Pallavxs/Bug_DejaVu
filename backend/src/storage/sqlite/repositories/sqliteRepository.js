@@ -511,6 +511,302 @@ export function createSqliteRepository({ sqliteDb }) {
         .map(mapIncidentRow);
     },
 
+    async getProjectOverviewMetrics(_tableName, projectId, { recentWindowHours = 24 } = {}) {
+      const totalIncidents = Number(
+        db.prepare('SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ?').get(projectId)?.cnt || 0
+      );
+      const activeIncidents = Number(
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ? AND status IN ('open', 'investigating')")
+          .get(projectId)?.cnt || 0
+      );
+      const analyzedIncidents = Number(
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ? AND status = 'analyzed'")
+          .get(projectId)?.cnt || 0
+      );
+      const resolvedIncidents = Number(
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ? AND status = 'resolved'")
+          .get(projectId)?.cnt || 0
+      );
+      const criticalIncidents = Number(
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ? AND severity = 'fatal'")
+          .get(projectId)?.cnt || 0
+      );
+      const errorIncidents = Number(
+        db
+          .prepare("SELECT COUNT(*) AS cnt FROM incidents WHERE projectId = ? AND severity = 'error'")
+          .get(projectId)?.cnt || 0
+      );
+      const totalLogs = Number(
+        db.prepare('SELECT COUNT(*) AS cnt FROM logs WHERE projectId = ?').get(projectId)?.cnt || 0
+      );
+      const recentCutoff = new Date(Date.now() - recentWindowHours * 3600 * 1000).toISOString();
+      const recentLogs = Number(
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM logs WHERE projectId = ? AND timestamp >= ?')
+          .get(projectId, recentCutoff)?.cnt || 0
+      );
+      const totalProjects = Number(
+        db.prepare("SELECT COUNT(*) AS cnt FROM projects WHERE entityType = 'PROJECT'").get()?.cnt || 0
+      );
+      const sourceRows = db
+        .prepare('SELECT LOWER(source) AS source, COUNT(*) AS cnt FROM logs WHERE projectId = ? GROUP BY LOWER(source)')
+        .all(projectId);
+      const countsBySource = { docker: 0, railway: 0, cloudwatch: 0 };
+      for (const row of sourceRows) {
+        if (row.source && Object.prototype.hasOwnProperty.call(countsBySource, row.source)) {
+          countsBySource[row.source] = Number(row.cnt || 0);
+        }
+      }
+
+      return {
+        projectId,
+        totalIncidents,
+        activeIncidents,
+        analyzedIncidents,
+        resolvedIncidents,
+        criticalIncidents,
+        errorIncidents,
+        totalLogs,
+        recentLogs,
+        recentWindowHours,
+        totalProjects,
+        countsBySource
+      };
+    },
+
+    async getProjectInvestigationsData(_tableName, projectId, { service = '', source = '', aiJobStatus = '', limit = 50, offset = 0 } = {}) {
+      const allRows = db
+        .prepare('SELECT * FROM incidents WHERE projectId = ? ORDER BY updatedAt DESC')
+        .all(projectId);
+
+      // Batch-fetch missing sources from logs in chunks (avoids N+1 queries)
+      const derivedSourceByIncident = new Map();
+      const eventToIncidents = new Map();
+      for (const row of allRows) {
+        const corr = safeJsonParse(row.correlationJson, null);
+        if (!corr?.source) {
+          const relIds = safeJsonParse(row.relatedEventIdsJson, []);
+          if (relIds.length > 0) {
+            const list = eventToIncidents.get(relIds[0]) || [];
+            list.push(row.incidentId);
+            eventToIncidents.set(relIds[0], list);
+          }
+        }
+      }
+      const missingEventIds = [...eventToIncidents.keys()];
+      for (let i = 0; i < missingEventIds.length; i += 400) {
+        const chunk = missingEventIds.slice(i, i + 400);
+        const placeholders = chunk.map(() => '?').join(',');
+        const logRows = db
+          .prepare(`SELECT eventId, source FROM logs WHERE eventId IN (${placeholders})`)
+          .all(...chunk);
+        for (const lr of logRows) {
+          if (lr?.source) {
+            for (const incId of eventToIncidents.get(lr.eventId) || []) {
+              derivedSourceByIncident.set(incId, String(lr.source).toLowerCase());
+            }
+          }
+        }
+      }
+
+      const analyzedIds = new Set(
+        db
+          .prepare('SELECT DISTINCT incidentId FROM analysis_results WHERE projectId = ?')
+          .all(projectId)
+          .map((r) => r.incidentId)
+      );
+
+      const monitoredServicesSet = new Set();
+      const enriched = allRows.map((row) => {
+        const inc = mapIncidentRow(row);
+        const resolvedSource = String(
+          inc.correlation?.source || derivedSourceByIncident.get(inc.incidentId) || 'unknown'
+        ).toLowerCase();
+        const hasAnalysis = analyzedIds.has(inc.incidentId);
+        let effectiveAiStatus = inc.aiJobStatus || 'pending';
+        if (effectiveAiStatus === 'completed' && !hasAnalysis) {
+          effectiveAiStatus = 'pending';
+        } else if (
+          hasAnalysis &&
+          effectiveAiStatus !== 'completed' &&
+          !['collecting_context', 'investigating', 'running', 'queued'].includes(effectiveAiStatus)
+        ) {
+          effectiveAiStatus = 'completed';
+        }
+
+        if (inc.service) monitoredServicesSet.add(inc.service);
+
+        return {
+          ...inc,
+          source: resolvedSource,
+          aiJobStatus: effectiveAiStatus
+        };
+      });
+
+      const svcFilter = service ? String(service).trim().toLowerCase() : '';
+      const srcFilter = source ? String(source).trim().toLowerCase() : '';
+      const statusFilter = aiJobStatus ? String(aiJobStatus).trim().toLowerCase() : '';
+
+      const filtered = enriched.filter((inc) => {
+        if (svcFilter && String(inc.service || '').toLowerCase() !== svcFilter) return false;
+        if (srcFilter && srcFilter !== 'all' && inc.source !== srcFilter) return false;
+        if (statusFilter && statusFilter !== 'all' && inc.aiJobStatus !== statusFilter) return false;
+        return true;
+      });
+
+      // Summary counts reflect the complete filtered dataset (not only the current page)
+      const summary = {
+        totalIncidents: filtered.length,
+        activeIncidents: 0,
+        queued: 0,
+        investigating: 0,
+        completed: 0,
+        failed: 0,
+        deadLetter: 0,
+        monitoredServices: [...monitoredServicesSet]
+      };
+
+      for (const inc of filtered) {
+        if (inc.status === 'open' || inc.status === 'investigating') summary.activeIncidents += 1;
+        if (inc.aiJobStatus === 'completed') summary.completed += 1;
+        else if (inc.aiJobStatus === 'dead_letter') {
+          summary.failed += 1;
+          summary.deadLetter += 1;
+        } else if (inc.aiJobStatus === 'failed') summary.failed += 1;
+        else if (['collecting_context', 'investigating', 'running'].includes(inc.aiJobStatus)) {
+          summary.investigating += 1;
+        } else summary.queued += 1;
+      }
+
+      const paged = filtered.slice(offset, offset + limit);
+      const latestByIncident = new Map();
+      const originByIncident = new Map();
+
+      if (paged.length > 0) {
+        const pagedIds = paged.map((i) => i.incidentId);
+        const placeholders = pagedIds.map(() => '?').join(',');
+
+        // Single batched query for latest analysis per paged incident
+        const analysisRows = db
+          .prepare(
+            `SELECT * FROM (
+               SELECT *, ROW_NUMBER() OVER (PARTITION BY incidentId ORDER BY receivedAt DESC) AS rn
+               FROM analysis_results
+               WHERE incidentId IN (${placeholders})
+             ) WHERE rn = 1`
+          )
+          .all(...pagedIds);
+        for (const ar of analysisRows) {
+          latestByIncident.set(ar.incidentId, mapAnalysisRow(ar));
+        }
+
+        // Single batched query for latest queue job origin per paged incident
+        const jobRows = db
+          .prepare(
+            `SELECT incidentId, payloadJson FROM (
+               SELECT incidentId, payloadJson, ROW_NUMBER() OVER (PARTITION BY incidentId ORDER BY updatedAt DESC, id DESC) AS rn
+               FROM local_queue_jobs
+               WHERE queueType = 'ai_analysis' AND incidentId IN (${placeholders})
+             ) WHERE rn = 1`
+          )
+          .all(...pagedIds);
+        for (const jr of jobRows) {
+          const payload = safeJsonParse(jr.payloadJson, {});
+          if (payload?.origin) {
+            originByIncident.set(jr.incidentId, payload.origin);
+          }
+        }
+      }
+
+      const investigations = paged.map((inc) => {
+        const latest = latestByIncident.get(inc.incidentId) || null;
+        return {
+          ...inc,
+          origin: originByIncident.get(inc.incidentId) || 'automatic',
+          latestAnalysis: latest
+            ? {
+                analysisId: latest.analysisId,
+                summary: latest.summary,
+                probableRootCause: latest.probableRootCause,
+                model: latest.model,
+                provider: latest.provider,
+                generatedAt: latest.generatedAt,
+                correlationId: latest.correlationId ?? null
+              }
+            : null
+        };
+      });
+
+      return {
+        projectId,
+        summary,
+        investigations,
+        count: investigations.length,
+        total: filtered.length,
+        offset,
+        limit,
+        hasMore: offset + investigations.length < filtered.length
+      };
+    },
+
+    reconcileAiStatuses() {
+      const now = new Date().toISOString();
+      return runInTransaction(() => {
+        const completedSync = db
+          .prepare(
+            `UPDATE incidents
+             SET aiJobStatus = 'completed',
+                 status = CASE WHEN status = 'resolved' THEN 'resolved' ELSE 'analyzed' END,
+                 updatedAt = ?
+             WHERE aiJobStatus NOT IN ('completed', 'queued', 'collecting_context', 'investigating', 'running')
+               AND EXISTS (SELECT 1 FROM analysis_results a WHERE a.incidentId = incidents.incidentId)
+               AND COALESCE(
+                 (SELECT q.status FROM local_queue_jobs q
+                  WHERE q.queueType = 'ai_analysis' AND q.incidentId = incidents.incidentId
+                  ORDER BY q.updatedAt DESC, q.id DESC LIMIT 1),
+                 'completed'
+               ) = 'completed'`
+          )
+          .run(now);
+
+        const missingReset = db
+          .prepare(
+            `UPDATE incidents
+             SET aiJobStatus = 'pending',
+                 status = CASE WHEN status = 'analyzed' THEN 'open' ELSE status END,
+                 updatedAt = ?
+             WHERE aiJobStatus = 'completed'
+               AND NOT EXISTS (SELECT 1 FROM analysis_results a WHERE a.incidentId = incidents.incidentId)`
+          )
+          .run(now);
+
+        const dlqSync = db
+          .prepare(
+            `UPDATE incidents
+             SET aiJobStatus = 'dead_letter',
+                 updatedAt = ?
+             WHERE aiJobStatus IN ('pending', 'queued', 'investigating', 'failed')
+               AND NOT EXISTS (SELECT 1 FROM analysis_results a WHERE a.incidentId = incidents.incidentId)
+               AND (
+                 SELECT q.status FROM local_queue_jobs q
+                 WHERE q.queueType = 'ai_analysis' AND q.incidentId = incidents.incidentId
+                 ORDER BY q.updatedAt DESC, q.id DESC LIMIT 1
+               ) = 'dead_letter'`
+          )
+          .run(now);
+
+        return {
+          syncedCompleted: Number(completedSync.changes || 0),
+          resetMissingAnalysis: Number(missingReset.changes || 0),
+          syncedDeadLetter: Number(dlqSync.changes || 0)
+        };
+      });
+    },
+
     async getIncidentById(_tableName, incidentId) {
       const row = db.prepare('SELECT * FROM incidents WHERE incidentId = ?').get(incidentId);
       return mapIncidentRow(row);

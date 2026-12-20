@@ -65,7 +65,16 @@ export function AgentMonitorPage() {
               <tbody className="divide-y divide-[var(--bdv-border-subtle)]">
                 {agents.map((agent) => {
                   const hbTime = agent.updatedAt || agent.timestamp;
-                  const stale = isStale(hbTime, 90000);
+                  const stale = agent.computedHealth ? agent.computedHealth.stale : isStale(hbTime, 90000);
+                  const healthState = agent.computedHealth?.state || (stale ? 'disconnected' : agent.status);
+                  const healthLabel =
+                    healthState === 'connected'
+                      ? 'Connected'
+                      : healthState === 'degraded'
+                        ? 'Degraded'
+                        : healthState === 'unknown'
+                          ? 'Unknown'
+                          : 'Disconnected (Stale >90s)';
                   return (
                     <tr key={agent.agentId} className="hover:bg-[var(--bdv-surface-hover)] transition-colors">
                       <td className="py-3 pl-5 pr-3 font-mono font-medium text-[var(--bdv-text)]">
@@ -75,11 +84,11 @@ export function AgentMonitorPage() {
                       <td className="py-3 px-3 font-mono text-[var(--bdv-text-secondary)]">
                         {(agent.connectors || []).join(', ') || 'none'}
                       </td>
-                      <td className="py-3 px-3"><StatusBadge value={agent.status} /></td>
+                      <td className="py-3 px-3"><StatusBadge value={healthState} /></td>
                       <td className="py-3 px-3">
                         <StatusBadge
-                          value={stale ? 'disconnected' : 'connected'}
-                          label={stale ? 'Stale (>90s)' : 'Healthy'}
+                          value={healthState}
+                          label={healthLabel}
                         />
                       </td>
                       <td className="py-3 pl-3 pr-5 text-[var(--bdv-text-muted)] tabular-nums whitespace-nowrap">

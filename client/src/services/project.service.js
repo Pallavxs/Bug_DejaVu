@@ -10,3 +10,7 @@ export function createProject(payload) {
     body: JSON.stringify(payload)
   });
 }
+
+export function fetchProjectOverview(projectId) {
+  return apiRequest(`/v1/projects/${encodeURIComponent(projectId)}/overview`);
+}

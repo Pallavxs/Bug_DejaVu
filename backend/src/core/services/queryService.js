@@ -3,6 +3,7 @@ import {
   NotFoundError,
   ValidationError,
   buildLogFacets,
+  computeAgentHealth,
   presentLogEvent
 } from '../../shared/index.js';
 import { assertProjectOwnership } from '../../api/middleware/userAuth.js';
@@ -73,8 +74,61 @@ export function createQueryService({ dynamoRepository, config, auditLogger = nul
     async getProjectAgents(projectId, userContext = null) {
       if (!projectId) throw new ValidationError('projectId is required');
       await verifyProjectAccess(projectId, userContext, `project:${projectId}:agents`);
-      const agents = await dynamoRepository.queryProjectAgents(heartbeatsTable, projectId);
+      const rawAgents = await dynamoRepository.queryProjectAgents(heartbeatsTable, projectId);
+      const agents = rawAgents.map((agent) => ({
+        ...agent,
+        computedHealth: computeAgentHealth(agent)
+      }));
       return { projectId, agents, count: agents.length };
+    },
+
+    async getProjectOverview(projectId, userContext = null) {
+      if (!projectId) throw new ValidationError('projectId is required');
+      await verifyProjectAccess(projectId, userContext, `project:${projectId}:overview`);
+
+      const rawAgents = await dynamoRepository.queryProjectAgents(heartbeatsTable, projectId);
+      const agents = rawAgents.map((a) => ({ ...a, computedHealth: computeAgentHealth(a) }));
+      const onlineAgents = agents.filter(
+        (a) => a.computedHealth.state === 'connected' || a.computedHealth.state === 'degraded'
+      ).length;
+
+      if (typeof dynamoRepository.getProjectOverviewMetrics === 'function') {
+        const metrics = await dynamoRepository.getProjectOverviewMetrics('', projectId);
+        return {
+          ...metrics,
+          agentSummary: {
+            total: agents.length,
+            online: onlineAgents,
+            connected: agents.filter((a) => a.computedHealth.state === 'connected').length,
+            degraded: agents.filter((a) => a.computedHealth.state === 'degraded').length,
+            disconnected: agents.filter((a) => a.computedHealth.state === 'disconnected').length
+          }
+        };
+      }
+
+      const incidents = await dynamoRepository.queryProjectIncidents(incidentsTable, { projectId, limit: 200 });
+      const { items: logs } = await dynamoRepository.queryProjectLogsPaginated(logsTable, { projectId, limit: 200 });
+      const projects = await dynamoRepository.listProjects('', { limit: 100 });
+      const facets = buildLogFacets(logs, '');
+
+      return {
+        projectId,
+        totalIncidents: incidents.length,
+        activeIncidents: incidents.filter((i) => i.status === 'open' || i.status === 'investigating').length,
+        analyzedIncidents: incidents.filter((i) => i.status === 'analyzed').length,
+        resolvedIncidents: incidents.filter((i) => i.status === 'resolved').length,
+        criticalIncidents: incidents.filter((i) => i.severity === 'fatal').length,
+        errorIncidents: incidents.filter((i) => i.severity === 'error').length,
+        totalLogs: logs.length,
+        recentLogs: logs.length,
+        recentWindowHours: 24,
+        totalProjects: projects.length,
+        countsBySource: facets.countsBySource,
+        agentSummary: {
+          total: agents.length,
+          online: onlineAgents
+        }
+      };
     },
 
     async getProjectIncidents(projectId, query = {}, userContext = null) {
@@ -97,6 +151,16 @@ export function createQueryService({ dynamoRepository, config, auditLogger = nul
       const serviceFilter = query.service ? String(query.service).trim().toLowerCase() : '';
       const sourceFilter = query.source ? String(query.source).trim().toLowerCase() : '';
       const statusFilter = query.aiJobStatus ? String(query.aiJobStatus).trim().toLowerCase() : '';
+
+      if (typeof dynamoRepository.getProjectInvestigationsData === 'function') {
+        return dynamoRepository.getProjectInvestigationsData('', projectId, {
+          service: serviceFilter,
+          source: sourceFilter,
+          aiJobStatus: statusFilter,
+          limit,
+          offset
+        });
+      }
 
       const allIncidents = await dynamoRepository.queryProjectIncidents(incidentsTable, {
         projectId,
