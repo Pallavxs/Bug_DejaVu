@@ -701,6 +701,51 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${IngestLogsFunction}
       RetentionInDays: !Ref LogRetentionDays
 
+  DockerCloudWatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /bug-dejavu/docker
+      RetentionInDays: !Ref LogRetentionDays
+
+  CloudWatchDockerIngestionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/backend/
+      Handler: src/handlers/cloudWatchDockerIngestionHandler.handler
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          SQS_LOG_QUEUE_URL: !Ref LogIngestionQueue
+          ENVIRONMENT: !Ref EnvironmentName
+          BTM_PROJECT_ID: default-project
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt LogIngestionQueue.QueueName
+
+  CloudWatchDockerIngestionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${CloudWatchDockerIngestionFunction}
+      RetentionInDays: !Ref LogRetentionDays
+
+  CloudWatchDockerInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CloudWatchDockerIngestionFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub logs.${AWS::Region}.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !GetAtt DockerCloudWatchLogGroup.Arn
+
+  CloudWatchDockerSubscriptionFilter:
+    Type: AWS::Logs::SubscriptionFilter
+    DependsOn: CloudWatchDockerInvokePermission
+    Properties:
+      LogGroupName: !Ref DockerCloudWatchLogGroup
+      FilterPattern: ''
+      DestinationArn: !GetAtt CloudWatchDockerIngestionFunction.Arn
+
   LogIngestionDLQAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -764,3 +809,6 @@ Outputs:
   EvidenceBucketName:
     Description: S3 Bucket for incident evidence bundles
     Value: !Ref EvidenceBucket
+  DockerCloudWatchLogGroupName:
+    Description: CloudWatch Log Group for selected local Docker containers
+    Value: !Ref DockerCloudWatchLogGroup

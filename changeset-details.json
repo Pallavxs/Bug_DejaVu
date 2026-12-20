@@ -1,0 +1,383 @@
+﻿[
+    {
+        "Action": "Modify",
+        "LogicalId": "AiAnalysisFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "AiAnalysisLogGroup",
+        "Type": "AWS::Logs::LogGroup",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "DirectModification"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "ParameterReference",
+                "CausingEntity": "LogRetentionDays"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "AnalysisResultsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "BtmHttpApi",
+        "Type": "AWS::ApiGatewayV2::Api",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "IngestHeartbeatFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "QueryAgentsFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "HealthFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "QueryLogsFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "ProjectsFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "IngestLogsFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "QueryIncidentsFunction.Arn"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Body",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "ResourceAttribute",
+                "CausingEntity": "AnalysisResultsFunction.Arn"
+            }
+        ]
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "CloudWatchDockerIngestionFunctionRole",
+        "Type": "AWS::IAM::Role",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "CloudWatchDockerIngestionFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "CloudWatchDockerIngestionLogGroup",
+        "Type": "AWS::Logs::LogGroup",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "CloudWatchDockerInvokePermission",
+        "Type": "AWS::Lambda::Permission",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "CloudWatchDockerSubscriptionFilter",
+        "Type": "AWS::Logs::SubscriptionFilter",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Add",
+        "LogicalId": "DockerCloudWatchLogGroup",
+        "Type": "AWS::Logs::LogGroup",
+        "Replacement": null,
+        "Details": []
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "HealthFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "IngestHeartbeatFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "IngestLogsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "IngestLogsLogGroup",
+        "Type": "AWS::Logs::LogGroup",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "DirectModification"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "ParameterReference",
+                "CausingEntity": "LogRetentionDays"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "LogProcessorFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "LogProcessorLogGroup",
+        "Type": "AWS::Logs::LogGroup",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Dynamic",
+                "ChangeSource": "DirectModification"
+            },
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "RetentionInDays",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "ParameterReference",
+                "CausingEntity": "LogRetentionDays"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "ProjectsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "QueryAgentsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "QueryIncidentsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    },
+    {
+        "Action": "Modify",
+        "LogicalId": "QueryLogsFunction",
+        "Type": "AWS::Lambda::Function",
+        "Replacement": "False",
+        "Details": [
+            {
+                "Target": {
+                    "Attribute": "Properties",
+                    "Name": "Code",
+                    "RequiresRecreation": "Never"
+                },
+                "Evaluation": "Static",
+                "ChangeSource": "DirectModification"
+            }
+        ]
+    }
+]

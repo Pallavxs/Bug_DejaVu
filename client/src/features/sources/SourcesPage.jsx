@@ -24,8 +24,8 @@ const SOURCE_DEFINITIONS = [
   {
     id: 'cloudwatch',
     name: 'AWS CloudWatch',
-    description: 'CloudWatch Logs group subscriber (interface stub prepared in agent).',
-    implemented: false
+    description: 'CloudWatch Logs subscription (/bug-dejavu/docker) forwarding Docker awslogs to SQS.',
+    implemented: true
   }
 ];
 
@@ -87,6 +87,22 @@ export function SourcesPage() {
     const connHealth = latestAgent?.connectorHealth?.[def.id] || null;
     const computedConn = latestAgent?.computedHealth?.connectors?.[def.id] || null;
     const ingestedCount = facets?.countsBySource?.[def.id] ?? 0;
+
+    if (def.id === 'cloudwatch' && !latestAgent) {
+      const cwLogs = logs.filter(
+        (l) => l.source === 'cloudwatch' || l.metadata?.provider === 'cloudwatch'
+      );
+      const cwCount = Math.max(facets?.countsBySource?.cloudwatch ?? 0, cwLogs.length);
+      return {
+        status: cwCount > 0 ? 'connected' : 'not configured',
+        lastHeartbeat: null,
+        heartbeatFreshness: cwCount > 0 ? 'Push subscription' : 'Awaiting events',
+        lastEvent: cwLogs[0]?.timestamp || null,
+        detail: cwLogs[0]?.metadata?.logGroup || '/bug-dejavu/docker',
+        reason: null,
+        ingestedCount: cwCount
+      };
+    }
 
     if (!latestAgent) {
       return {
@@ -190,7 +206,7 @@ export function SourcesPage() {
               {def.implemented && selectedProjectId && (
                 <div className="mt-3 pt-2.5 border-t border-[var(--bdv-border-subtle)]">
                   <Link
-                    to={`/logs?source=${def.id}`}
+                    to={`/logs?source=${def.id === 'cloudwatch' ? 'docker' : def.id}`}
                     className="text-xs font-medium text-[var(--bdv-accent-text)] hover:text-[var(--bdv-accent-text-hover)]"
                   >
                     View {def.name} live logs →

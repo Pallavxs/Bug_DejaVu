@@ -1,0 +1,24 @@
+# Example Docker Compose snippet for sending ONLY selected local container logs
+# to AWS CloudWatch (/bug-dejavu/docker) using the awslogs driver.
+#
+# Do NOT hardcode AWS credentials here. Pass credentials via the Docker daemon
+# environment or AWS CLI profile on the host, and recreate containers to apply.
+
+services:
+  api-sample:
+    image: alpine:3.20
+    container_name: btm-cw-sample
+    command:
+      - sh
+      - -c
+      - |
+        echo "INFO: container started"
+        echo "ERROR: BTM_DOCKER_CLOUDWATCH_INTEGRATION_TEST"
+        sleep 3600
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ap-southeast-2
+        awslogs-group: /bug-dejavu/docker
+        awslogs-create-group: "false"
+        tag: "{{.Name}}/{{.ID}}"
