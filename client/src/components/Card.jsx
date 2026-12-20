@@ -7,7 +7,7 @@ export function Card({ title, subtitle, action, children, className = '', noPadd
     >
       {(title || action) && (
         <div
-          className={`flex items-start justify-between gap-4 ${
+          className={`shrink-0 flex items-start justify-between gap-4 ${
             noPadding ? 'border-b border-[var(--bdv-border-subtle)] px-5 py-3.5' : 'mb-4'
           }`}
         >

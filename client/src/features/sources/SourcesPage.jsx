@@ -38,7 +38,7 @@ export function SourcesPage() {
   useEffect(() => {
     if (selectedProjectId) {
       dispatch(loadProjectAgents(selectedProjectId));
-      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 } }));
+      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 25 }, ignoreSourceCheck: true }));
     }
   }, [dispatch, selectedProjectId]);
 

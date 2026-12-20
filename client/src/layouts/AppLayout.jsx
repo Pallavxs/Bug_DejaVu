@@ -122,6 +122,7 @@ export function AppLayout({ onManualRefresh }) {
 
   const selectedProject = projects.find((p) => p.projectId === selectedProjectId) || null;
   const pageTitle = getPageTitle(location.pathname);
+  const isLogsRoute = location.pathname.startsWith(ROUTES.LOGS);
 
   useEffect(() => {
     if (projects.length === 0) {
@@ -149,7 +150,7 @@ export function AppLayout({ onManualRefresh }) {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bdv-bg)] text-[var(--bdv-text)] flex">
+    <div className="h-screen overflow-hidden bg-[var(--bdv-bg)] text-[var(--bdv-text)] flex">
       {mobileOpen && (
         <div
           className="fixed inset-0 z-30 bg-[var(--bdv-overlay-bg)] md:hidden"
@@ -160,7 +161,7 @@ export function AppLayout({ onManualRefresh }) {
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 md:static shrink-0 border-r border-[var(--bdv-border)] bg-[var(--bdv-sidebar-bg)] flex flex-col transition-all duration-150 ${
+        className={`fixed inset-y-0 left-0 z-40 md:static h-full shrink-0 border-r border-[var(--bdv-border)] bg-[var(--bdv-sidebar-bg)] flex flex-col transition-all duration-150 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         } ${collapsed ? 'md:w-16 w-64' : 'w-64'}`}
       >
@@ -257,8 +258,8 @@ export function AppLayout({ onManualRefresh }) {
         )}
       </aside>
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 min-h-14 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bdv-border)] bg-[var(--bdv-header-bg)] backdrop-blur-xs px-4 sm:px-6 py-2">
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        <header className="shrink-0 z-20 min-h-14 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bdv-border)] bg-[var(--bdv-header-bg)] backdrop-blur-xs px-4 sm:px-6 py-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -311,7 +312,11 @@ export function AppLayout({ onManualRefresh }) {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main
+          className={`flex-1 min-h-0 p-4 sm:p-6 max-w-[1440px] w-full mx-auto ${
+            isLogsRoute ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'
+          }`}
+        >
           <Outlet />
         </main>
       </div>

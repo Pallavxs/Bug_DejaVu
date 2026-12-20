@@ -34,7 +34,7 @@ export function OverviewPage() {
     if (!selectedProjectId) return;
     await Promise.all([
       dispatch(loadProjectIncidents({ projectId: selectedProjectId, params: { limit: 50 } })),
-      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 50 } })),
+      dispatch(loadProjectLogs({ projectId: selectedProjectId, params: { limit: 50 }, ignoreSourceCheck: true })),
       dispatch(loadProjectAgents(selectedProjectId))
     ]);
   }, [dispatch, selectedProjectId]);

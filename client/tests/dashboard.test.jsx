@@ -340,6 +340,126 @@ describe('Phase 4: Frontend Dashboard & Live System Integration', () => {
         assert.ok(screen.getByText('Railway socket timeout'));
       });
       assert.ok(requestedUrls.some((u) => new URL(u).searchParams.get('source') === 'railway'));
+
+      // Verify fixed viewport shell & log-events-only scroll container
+      const scrollContainer = screen.getByTestId('log-events-scroll');
+      assert.ok(scrollContainer.className.includes('overflow-y-auto'));
+      const mainEl = scrollContainer.closest('main');
+      assert.ok(mainEl.className.includes('overflow-hidden'));
+    } finally {
+      globalThis.EventSource = prevEventSource;
+    }
+  });
+
+  it('prevents stale All Sources responses or mismatched SSE events from leaking into Docker tab', async () => {
+    const createdStreams = [];
+    class MockEventSource {
+      constructor(url) {
+        this.url = url;
+        this.listeners = new Map();
+        createdStreams.push(this);
+        queueMicrotask(() => this.emit('connected', {}));
+      }
+      addEventListener(name, cb) {
+        if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+        this.listeners.get(name).add(cb);
+      }
+      emit(name, payload) {
+        for (const cb of this.listeners.get(name) || []) {
+          cb({ data: JSON.stringify(payload) });
+        }
+      }
+      close() {}
+    }
+
+    const prevEventSource = globalThis.EventSource;
+    globalThis.EventSource = MockEventSource;
+
+    let resolveSlowAll;
+    const slowAllPromise = new Promise((r) => {
+      resolveSlowAll = r;
+    });
+
+    try {
+      const fetchMock = createFetchMock({
+        'GET /v1/health': { body: { status: 'ok', subsystems: {} } },
+        'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Core', environment: 'dev' }], count: 1 } },
+        'GET /v1/projects/p1/agents': { body: { agents: [], count: 0 } },
+        'GET /v1/projects/p1/logs': async (url) => {
+          const src = new URL(url).searchParams.get('source');
+          if (!src) {
+            await slowAllPromise;
+            return {
+              body: {
+                logs: [
+                  {
+                    eventId: 'evt-stale-rw',
+                    projectId: 'p1',
+                    source: 'railway',
+                    service: 'terrific-youthfulness',
+                    level: 'info',
+                    message: 'Stale Railway event',
+                    timestamp: '2026-12-20T10:00:00.000Z'
+                  }
+                ],
+                count: 1,
+                facets: { countsBySource: { all: 1, docker: 0, railway: 1, cloudwatch: 0 }, sources: ['railway'], services: [], containers: [], deployments: [] }
+              }
+            };
+          }
+          return {
+            body: {
+              logs: [
+                {
+                  eventId: 'evt-fast-doc',
+                  projectId: 'p1',
+                  source: 'docker',
+                  service: 'redis-node-1',
+                  containerId: '30f4ddddd0f1',
+                  containerName: 'redis-node-1',
+                  level: 'info',
+                  message: 'Fast Docker event',
+                  timestamp: '2026-12-20T10:01:00.000Z'
+                }
+              ],
+              count: 1,
+              facets: { countsBySource: { all: 2, docker: 1, railway: 1, cloudwatch: 0 }, sources: ['docker', 'railway'], services: [], containers: [], deployments: [] }
+            }
+          };
+        }
+      });
+
+      renderApp(['/logs'], fetchMock);
+
+      // Immediately switch to Docker while All Sources request is still pending
+      await waitFor(() => {
+        assert.ok(screen.getByRole('tab', { name: /Docker/i }));
+      });
+      fireEvent.click(screen.getByRole('tab', { name: /Docker/i }));
+
+      await waitFor(() => {
+        assert.ok(screen.getByText('Fast Docker event'));
+      });
+
+      // Now resolve the slow All Sources response and emit a mismatched Railway SSE event
+      resolveSlowAll();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const activeStream = createdStreams[createdStreams.length - 1];
+      activeStream.emit('log', {
+        eventId: 'evt-sse-leak-rw',
+        projectId: 'p1',
+        source: 'railway',
+        service: 'terrific-youthfulness',
+        level: 'info',
+        message: 'Leaked SSE Railway event',
+        timestamp: '2026-12-20T10:02:00.000Z'
+      });
+
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(screen.queryByText('Stale Railway event'), null);
+      assert.equal(screen.queryByText('Leaked SSE Railway event'), null);
+      assert.ok(screen.getByText('Fast Docker event'));
     } finally {
       globalThis.EventSource = prevEventSource;
     }
