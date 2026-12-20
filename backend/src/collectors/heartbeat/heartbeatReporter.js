@@ -4,6 +4,7 @@ export function createHeartbeatReporter({
   config,
   connectors,
   transport = null,
+  transportsBySource = null,
   fetchImpl = fetch,
   logger
 }) {
@@ -13,20 +14,46 @@ export function createHeartbeatReporter({
     const statuses = connectors.map((c) => c.getStatus());
     const activeSources = statuses.filter((s) => s.connected).map((s) => s.source);
     const connectorHealth = Object.fromEntries(
-      statuses.map((s) => [
-        s.source,
-        {
-          connected: Boolean(s.connected),
-          attachedContainers: s.attachedContainers ?? 0,
-          lastCollectionAt: s.lastCollectionAt ?? null,
-          lastError: s.lastError ?? null
-        }
-      ])
+      statuses.map((s) => {
+        const sourceTransport = transportsBySource?.get?.(s.source) || transport;
+        const transportStats = sourceTransport?.getStats?.() || null;
+        return [
+          s.source,
+          {
+            connected: Boolean(s.connected),
+            attachedContainers: s.attachedContainers ?? 0,
+            containers: Array.isArray(s.containers) ? s.containers : undefined,
+            projectName: s.projectName ?? undefined,
+            serviceName: s.serviceName ?? undefined,
+            activeDeployment: s.activeDeployment ?? undefined,
+            lastCollectionAt: s.lastCollectionAt ?? null,
+            lastError: s.lastError ?? null,
+            transportStats: transportStats
+              ? {
+                  buffered: transportStats.buffered,
+                  deliveredCount: transportStats.deliveredCount,
+                  droppedCount: transportStats.droppedCount,
+                  lastError: transportStats.lastError
+                }
+              : undefined
+          }
+        ];
+      })
     );
+
+    const transportSuccessTimes = [];
+    if (transportsBySource) {
+      for (const t of transportsBySource.values()) {
+        const ts = t?.getStats?.()?.lastSuccessAt;
+        if (ts) transportSuccessTimes.push(ts);
+      }
+    } else if (transport?.getStats?.().lastSuccessAt) {
+      transportSuccessTimes.push(transport.getStats().lastSuccessAt);
+    }
 
     const collectionTimes = [
       ...statuses.map((s) => s.lastCollectionAt).filter(Boolean),
-      transport?.getStats?.().lastSuccessAt
+      ...transportSuccessTimes
     ].filter(Boolean);
     const lastCollectionAt = collectionTimes.sort().slice(-1)[0] || null;
 

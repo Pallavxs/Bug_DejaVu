@@ -131,4 +131,80 @@ describe('Phase 2: Project, Log, and Incident Query API Endpoints', () => {
     assert.equal(agentsBody.count, 1);
     assert.equal(agentsBody.agents[0].agentId, 'agent-1');
   });
+
+  it('filters logs by source, container, and search query on backend and returns source facets', async () => {
+    const memoryState = createDynamoMemoryState();
+    const dynamoRepository = createDynamoRepository({ region: 'us-east-1', memoryState });
+
+    await dynamoRepository.putLog('', {
+      eventId: 'evt-d1',
+      projectId: 'proj-src',
+      source: 'docker',
+      service: 'api',
+      containerId: '09f35b21ed9c',
+      level: 'warn',
+      message: 'Redis cluster warning',
+      timestamp: '2026-12-20T10:00:01.000Z',
+      metadata: { containerName: 'thronet-server', stream: 'stdout' }
+    });
+    await dynamoRepository.putLog('', {
+      eventId: 'evt-r1',
+      projectId: 'proj-src',
+      source: 'railway',
+      service: 'terrific-youthfulness',
+      level: 'error',
+      message: 'Socket closed unexpectedly',
+      timestamp: '2026-12-20T10:00:02.000Z',
+      metadata: {
+        projectName: 'refreshing-alignment',
+        deploymentId: '5c99f442-b155',
+        deploymentStatus: 'SUCCESS'
+      }
+    });
+
+    const logsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository });
+
+    const dockerRes = await logsHandler({
+      pathParameters: { projectId: 'proj-src' },
+      queryStringParameters: { source: 'docker' }
+    });
+    const dockerBody = JSON.parse(dockerRes.body);
+    assert.equal(dockerRes.statusCode, 200);
+    assert.equal(dockerBody.source, 'docker');
+    assert.equal(dockerBody.count, 1);
+    assert.equal(dockerBody.logs[0].source, 'docker');
+    assert.equal(dockerBody.logs[0].containerName, 'thronet-server');
+    assert.equal(dockerBody.facets.countsBySource.all, 2);
+    assert.equal(dockerBody.facets.countsBySource.docker, 1);
+    assert.equal(dockerBody.facets.countsBySource.railway, 1);
+
+    const railwayRes = await logsHandler({
+      pathParameters: { projectId: 'proj-src' },
+      queryStringParameters: { source: 'railway' }
+    });
+    const railwayBody = JSON.parse(railwayRes.body);
+    assert.equal(railwayBody.count, 1);
+    assert.equal(railwayBody.logs[0].source, 'railway');
+    assert.equal(railwayBody.logs[0].deploymentId, '5c99f442-b155');
+    assert.equal(railwayBody.logs[0].projectName, 'refreshing-alignment');
+
+    const containerRes = await logsHandler({
+      pathParameters: { projectId: 'proj-src' },
+      queryStringParameters: { container: 'thronet-server' }
+    });
+    assert.equal(JSON.parse(containerRes.body).count, 1);
+
+    const searchRes = await logsHandler({
+      pathParameters: { projectId: 'proj-src' },
+      queryStringParameters: { search: '5c99f442' }
+    });
+    assert.equal(JSON.parse(searchRes.body).count, 1);
+    assert.equal(JSON.parse(searchRes.body).logs[0].eventId, 'evt-r1');
+
+    const badSourceRes = await logsHandler({
+      pathParameters: { projectId: 'proj-src' },
+      queryStringParameters: { source: 'invalid-source' }
+    });
+    assert.equal(badSourceRes.statusCode, 400);
+  });
 });

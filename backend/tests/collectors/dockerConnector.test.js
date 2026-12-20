@@ -162,4 +162,98 @@ describe('Phase 5: DockerConnector, Reliability & Bounded Buffering', () => {
     await transport.stop();
     assert.deepEqual(delivered.map((e) => e.id), [2, 3, 4]);
   });
+
+  it('decodes split frames/lines, preserves container metadata, and prevents duplicate logs on reconnect', async () => {
+    const stream1 = new EventEmitter();
+    stream1.destroy = () => {};
+    const stream2 = new EventEmitter();
+    stream2.destroy = () => {};
+    const eventStream = new EventEmitter();
+    eventStream.destroy = () => {};
+
+    let attachCall = 0;
+    const seenLogOptions = [];
+    const mockDocker = {
+      async ping() { return 'OK'; },
+      async listContainers() {
+        return [{ Id: 'abcdef1234567890', Names: ['/thronet-server'], Image: 'node:20', Labels: {} }];
+      },
+      getContainer() {
+        return {
+          async logs(opts) {
+            attachCall += 1;
+            seenLogOptions.push(opts);
+            return attachCall === 1 ? stream1 : stream2;
+          }
+        };
+      },
+      async getEvents() { return eventStream; }
+    };
+
+    const connector = new DockerConnector({
+      socketPath: '/var/run/docker.sock',
+      dockerClient: mockDocker,
+      pollIntervalMs: 60000,
+      logger
+    });
+
+    const received = [];
+    await connector.start((rec) => received.push(rec));
+
+    const frame = makeDockerFrame(1, '2026-12-20T10:00:00.123456789Z Hello Docker\n');
+    // Split single multiplexed frame across two chunks
+    stream1.emit('data', frame.subarray(0, 5));
+    stream1.emit('data', frame.subarray(5));
+
+    assert.equal(received.length, 1);
+    assert.equal(received[0].containerId, 'abcdef123456');
+    assert.equal(received[0].metadata.containerName, 'thronet-server');
+    assert.equal(received[0].metadata.stream, 'stdout');
+    assert.ok(received[0].eventId);
+
+    // Simulate stream end and re-attach returning same line + new line
+    stream1.emit('end');
+    await connector.discoverContainers();
+    assert.ok(typeof seenLogOptions[1].since === 'number');
+
+    stream2.emit('data', makeDockerFrame(1, '2026-12-20T10:00:00.123456789Z Hello Docker\n'));
+    stream2.emit('data', makeDockerFrame(2, '2026-12-20T10:00:01.000000000Z stderr boom\n'));
+
+    assert.equal(received.length, 2);
+    assert.equal(received[1].level, 'error');
+    assert.equal(received[1].metadata.stream, 'stderr');
+
+    await connector.stop();
+  });
+
+  it('requeues failed transient batches in batchTransport instead of dropping logs on startup', async () => {
+    let attempts = 0;
+    const delivered = [];
+    const transport = createBatchTransport({
+      source: 'docker',
+      backendUrl: 'http://localhost:4000',
+      agentApiKey: 'key',
+      batchSize: 5,
+      maxBufferSize: 10,
+      flushIntervalMs: 60000,
+      retryBaseDelayMs: 1,
+      fetchImpl: async (_url, opts) => {
+        attempts += 1;
+        if (attempts <= 3) {
+          throw new Error('ECONNREFUSED');
+        }
+        delivered.push(...JSON.parse(opts.body).events);
+        return { ok: true, json: async () => ({ accepted: 1 }) };
+      },
+      logger
+    });
+
+    transport.enqueue({ id: 'd-1' });
+    await assert.rejects(() => transport.flush(), /ECONNREFUSED/);
+    assert.equal(transport.getStats().buffered, 1);
+
+    await transport.flush();
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].id, 'd-1');
+  });
 });

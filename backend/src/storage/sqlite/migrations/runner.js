@@ -1,7 +1,8 @@
 import { migration001Initial } from './001_initial.js';
 import { migration002RetentionAndLeases } from './002_retention_and_leases.js';
+import { migration003SourceIndexes } from './003_source_indexes.js';
 
-const MIGRATIONS = [migration001Initial, migration002RetentionAndLeases];
+const MIGRATIONS = [migration001Initial, migration002RetentionAndLeases, migration003SourceIndexes];
 
 export function runSqliteMigrations(sqliteDb, migrations = MIGRATIONS) {
   const { db, runInTransaction } = sqliteDb;

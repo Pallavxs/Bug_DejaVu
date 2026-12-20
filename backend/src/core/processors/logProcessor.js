@@ -1,4 +1,9 @@
-import { createIncidentRecord, normalizeLogEvent, validateLogBatch } from '../../shared/index.js';
+import {
+  createIncidentRecord,
+  normalizeLogEvent,
+  presentLogEvent,
+  validateLogBatch
+} from '../../shared/index.js';
 import {
   classifyIncidentSeverity,
   computeErrorFingerprint,
@@ -20,7 +25,8 @@ export function createLogProcessor({
   dynamoRepository,
   s3Repository,
   aiJobPublisher,
-  logger
+  logger,
+  onLogStored = null
 }) {
   const useMemory =
     config.useLocalMemoryFallback && !process.env.AWS_LAMBDA_FUNCTION_NAME;
@@ -59,10 +65,19 @@ export function createLogProcessor({
       await s3Repository.putEvidenceBundle(evidenceBucket, logEvidenceKey, event);
     }
 
-    await dynamoRepository.putLog(logsTable, {
+    const storedRecord = {
       ...event,
       evidenceKey: logEvidenceKey
-    });
+    };
+    await dynamoRepository.putLog(logsTable, storedRecord);
+
+    if (typeof onLogStored === 'function') {
+      try {
+        onLogStored(presentLogEvent(storedRecord));
+      } catch (err) {
+        logger?.debug?.('Live log stream notification error', { message: err.message });
+      }
+    }
 
     if (!isIncidentCandidate(event)) {
       return { status: 'stored', eventId: event.eventId };

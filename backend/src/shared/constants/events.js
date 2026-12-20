@@ -25,6 +25,7 @@ export const API_ENDPOINTS = Object.freeze({
   INGEST_HEARTBEAT: '/v1/ingest/heartbeat',
   PROJECTS: '/v1/projects',
   PROJECT_LOGS: '/v1/projects/:projectId/logs',
+  PROJECT_LOGS_STREAM: '/v1/projects/:projectId/logs/stream',
   PROJECT_INCIDENTS: '/v1/projects/:projectId/incidents',
   INCIDENT_DETAIL: '/v1/incidents/:incidentId',
   INCIDENT_ANALYZE: '/v1/incidents/:incidentId/analyze',

@@ -1,3 +1,7 @@
+function escapeLikePattern(value) {
+  return String(value || '').replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 function safeJsonParse(raw, fallback) {
   if (!raw) return fallback;
   try {
@@ -240,22 +244,52 @@ export function createSqliteRepository({ sqliteDb }) {
 
     async queryProjectLogsPaginated(
       _tableName,
-      { projectId, service, level, incidentId, from, to, limit = 50, nextToken = null } = {}
+      { projectId, source, service, container, level, incidentId, search, from, to, limit = 50, nextToken = null } = {}
     ) {
       const conditions = ['projectId = ?'];
       const params = [projectId];
 
+      const normalizedSource = typeof source === 'string' ? source.trim().toLowerCase() : '';
+      if (normalizedSource && normalizedSource !== 'all') {
+        conditions.push('LOWER(source) = ?');
+        params.push(normalizedSource);
+      }
       if (service) {
         conditions.push('service = ?');
         params.push(service);
       }
+      const normalizedContainer = typeof container === 'string' ? container.trim().toLowerCase() : '';
+      if (normalizedContainer) {
+        const containerPattern = `%${escapeLikePattern(normalizedContainer)}%`;
+        conditions.push(
+          `(LOWER(COALESCE(containerId, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(json_extract(metadataJson, '$.containerName'), '')) LIKE ? ESCAPE '\\')`
+        );
+        params.push(containerPattern, containerPattern);
+      }
       if (level) {
-        conditions.push('level = ?');
-        params.push(level);
+        conditions.push('LOWER(level) = ?');
+        params.push(String(level).trim().toLowerCase());
       }
       if (incidentId) {
         conditions.push('incidentId = ?');
         params.push(incidentId);
+      }
+      const normalizedSearch = typeof search === 'string' ? search.trim().toLowerCase() : '';
+      if (normalizedSearch) {
+        const searchPattern = `%${escapeLikePattern(normalizedSearch)}%`;
+        conditions.push(
+          `(LOWER(message) LIKE ? ESCAPE '\\' OR LOWER(service) LIKE ? ESCAPE '\\' OR LOWER(source) LIKE ? ESCAPE '\\' OR LOWER(level) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(containerId, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(traceId, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(requestId, '')) LIKE ? ESCAPE '\\' OR LOWER(metadataJson) LIKE ? ESCAPE '\\')`
+        );
+        params.push(
+          searchPattern,
+          searchPattern,
+          searchPattern,
+          searchPattern,
+          searchPattern,
+          searchPattern,
+          searchPattern,
+          searchPattern
+        );
       }
       if (from) {
         conditions.push('timestamp >= ?');
@@ -300,6 +334,77 @@ export function createSqliteRepository({ sqliteDb }) {
                 'base64url'
               )
             : null
+      };
+    },
+
+    async getProjectLogFacets(_tableName, projectId, { source = '' } = {}) {
+      const sourceCountsRows = db
+        .prepare('SELECT LOWER(source) AS source, COUNT(*) AS cnt FROM logs WHERE projectId = ? GROUP BY LOWER(source)')
+        .all(projectId);
+
+      const countsBySource = { all: 0, docker: 0, railway: 0, cloudwatch: 0 };
+      for (const r of sourceCountsRows) {
+        const cnt = Number(r.cnt || 0);
+        countsBySource.all += cnt;
+        if (r.source && Object.prototype.hasOwnProperty.call(countsBySource, r.source)) {
+          countsBySource[r.source] = cnt;
+        }
+      }
+
+      const activeSource = typeof source === 'string' ? source.trim().toLowerCase() : '';
+      const hasSourceFilter = Boolean(activeSource && activeSource !== 'all');
+      const scopeWhere = hasSourceFilter ? 'projectId = ? AND LOWER(source) = ?' : 'projectId = ?';
+      const scopeParams = hasSourceFilter ? [projectId, activeSource] : [projectId];
+
+      const serviceRows = db
+        .prepare(
+          `SELECT service AS name, LOWER(source) AS source, COUNT(*) AS cnt FROM logs WHERE ${scopeWhere} GROUP BY LOWER(source), service ORDER BY cnt DESC, service ASC LIMIT 100`
+        )
+        .all(...scopeParams);
+
+      const containerRows =
+        !hasSourceFilter || activeSource === 'docker'
+          ? db
+              .prepare(
+                `SELECT containerId, json_extract(metadataJson, '$.containerName') AS containerName, service, COUNT(*) AS cnt FROM logs WHERE projectId = ? AND LOWER(source) = 'docker' GROUP BY COALESCE(json_extract(metadataJson, '$.containerName'), containerId), service ORDER BY cnt DESC LIMIT 100`
+              )
+              .all(projectId)
+          : [];
+
+      const deploymentRows =
+        !hasSourceFilter || activeSource === 'railway'
+          ? db
+              .prepare(
+                `SELECT json_extract(metadataJson, '$.deploymentId') AS deploymentId, service, json_extract(metadataJson, '$.projectName') AS projectName, json_extract(metadataJson, '$.deploymentStatus') AS deploymentStatus, COUNT(*) AS cnt FROM logs WHERE projectId = ? AND LOWER(source) = 'railway' GROUP BY json_extract(metadataJson, '$.deploymentId'), service ORDER BY cnt DESC LIMIT 50`
+              )
+              .all(projectId)
+          : [];
+
+      return {
+        countsBySource,
+        sources: ['docker', 'railway', 'cloudwatch'].filter((s) => countsBySource[s] > 0),
+        services: serviceRows.map((r) => ({
+          name: r.name,
+          source: r.source,
+          count: Number(r.cnt || 0)
+        })),
+        containers: containerRows
+          .filter((r) => r.containerId || r.containerName)
+          .map((r) => ({
+            containerId: r.containerId || null,
+            containerName: r.containerName || r.containerId,
+            service: r.service || null,
+            count: Number(r.cnt || 0)
+          })),
+        deployments: deploymentRows
+          .filter((r) => r.deploymentId || r.service)
+          .map((r) => ({
+            deploymentId: r.deploymentId || null,
+            service: r.service || null,
+            projectName: r.projectName || null,
+            deploymentStatus: r.deploymentStatus || null,
+            count: Number(r.cnt || 0)
+          }))
       };
     },
 

@@ -1,6 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Docker from 'dockerode';
-import { LOG_SOURCES } from '../../../shared/index.js';
+import { LOG_SOURCES, SEVERITY_LEVELS } from '../../../shared/index.js';
 import { BaseConnector } from '../baseConnector.js';
+import {
+  addBoundedKey,
+  createDeterministicEventId,
+  padIsoTimestampNs
+} from '../../utils/dedupUtils.js';
 
 /**
  * Demultiplex Docker multiplexed log stream frames (8-byte header: [type, 0, 0, 0, size(4BE)]).
@@ -38,23 +45,127 @@ export function demuxDockerFrames(chunk) {
 }
 
 /**
+ * Stateful Docker stream frame and line decoder that safely handles partial
+ * 8-byte multiplexed frames and multi-chunk UTF-8 lines.
+ */
+function createContainerStreamDecoder() {
+  let pendingBytes = Buffer.alloc(0);
+  const partialLineByStream = { stdout: '', stderr: '' };
+
+  function pushText(stream, text, outLines) {
+    const combined = partialLineByStream[stream] + text;
+    const parts = combined.split(/\r?\n/);
+    partialLineByStream[stream] = parts.pop() ?? '';
+    for (const line of parts) {
+      if (line.trim() !== '') {
+        outLines.push({ stream, line });
+      }
+    }
+  }
+
+  function decodeChunk(chunk) {
+    const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+    const buf = pendingBytes.length > 0 ? Buffer.concat([pendingBytes, incoming]) : incoming;
+    pendingBytes = Buffer.alloc(0);
+
+    const outLines = [];
+    let offset = 0;
+    let decodedAnyMuxFrame = false;
+
+    while (offset < buf.length) {
+      if (offset + 8 > buf.length) {
+        if (decodedAnyMuxFrame || ((buf[offset] === 1 || buf[offset] === 2) && buf.length - offset < 8)) {
+          pendingBytes = buf.subarray(offset);
+          break;
+        }
+        pushText('stdout', buf.subarray(offset).toString('utf8'), outLines);
+        offset = buf.length;
+        break;
+      }
+
+      const streamCode = buf[offset];
+      const zeroBytes = buf[offset + 1] === 0 && buf[offset + 2] === 0 && buf[offset + 3] === 0;
+      const payloadLength = buf.readUInt32BE(offset + 4);
+
+      if ((streamCode === 1 || streamCode === 2) && zeroBytes) {
+        if (offset + 8 + payloadLength > buf.length) {
+          pendingBytes = buf.subarray(offset);
+          break;
+        }
+        decodedAnyMuxFrame = true;
+        const stream = streamCode === 2 ? 'stderr' : 'stdout';
+        const text = buf.subarray(offset + 8, offset + 8 + payloadLength).toString('utf8');
+        pushText(stream, text, outLines);
+        offset += 8 + payloadLength;
+      } else {
+        // Plain TTY mode (not Docker multiplexed stream)
+        pushText('stdout', buf.subarray(offset).toString('utf8'), outLines);
+        offset = buf.length;
+        break;
+      }
+    }
+
+    return outLines;
+  }
+
+  function flush() {
+    const outLines = [];
+    if (pendingBytes.length > 0) {
+      pushText('stdout', pendingBytes.toString('utf8'), outLines);
+      pendingBytes = Buffer.alloc(0);
+    }
+    for (const stream of ['stdout', 'stderr']) {
+      const remainder = partialLineByStream[stream];
+      partialLineByStream[stream] = '';
+      if (remainder && remainder.trim() !== '') {
+        outLines.push({ stream, line: remainder });
+      }
+    }
+    return outLines;
+  }
+
+  return { decodeChunk, flush };
+}
+
+/**
  * Parse a Docker timestamped log line (`2026-12-17T...Z message`).
  */
 export function parseDockerLogLine(rawLine, stream = 'stdout') {
   const trimmed = String(rawLine || '').trim();
   const match = trimmed.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/);
   if (match) {
+    const rawTimestamp = match[1];
+    const parsedDate = new Date(rawTimestamp);
+    const isoTimestamp = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
     return {
-      timestamp: match[1],
+      timestamp: rawTimestamp.length <= 24 ? rawTimestamp : isoTimestamp,
+      rawTimestamp,
       message: match[2],
       stream
     };
   }
+  const now = new Date().toISOString();
   return {
-    timestamp: new Date().toISOString(),
+    timestamp: now,
+    rawTimestamp: now,
     message: trimmed,
     stream
   };
+}
+
+export function inferDockerLevel(message, stream = 'stdout') {
+  // Strip ANSI color escapes before level detection
+  // eslint-disable-next-line no-control-regex
+  const clean = String(message || '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
+  const lower = clean.toLowerCase();
+
+  if (/\b(fatal|panic|critical)\b/.test(lower)) return SEVERITY_LEVELS.FATAL;
+  if (/"level"\s*:\s*"error"|\b(error|err|exception|unhandled|econnrefused|etimedout)\b/.test(lower)) {
+    return SEVERITY_LEVELS.ERROR;
+  }
+  if (/"level"\s*:\s*"warn(?:ing)?"|\b(warn|warning)\b/.test(lower)) return SEVERITY_LEVELS.WARN;
+  if (/"level"\s*:\s*"debug"|\bdebug\b/.test(lower)) return SEVERITY_LEVELS.DEBUG;
+  return stream === 'stderr' ? SEVERITY_LEVELS.ERROR : SEVERITY_LEVELS.INFO;
 }
 
 function sanitizeContainerLabels(labels = {}) {
@@ -68,8 +179,8 @@ function sanitizeContainerLabels(labels = {}) {
 
 /**
  * Docker log connector using local Unix socket or Windows named pipe.
- * Never exposes the Docker socket over an unauthenticated network connection and
- * never executes commands inside monitored containers.
+ * Supports multiple containers, independent error isolation, persistent checkpoints,
+ * duplicate prevention, and automatic daemon reconnection.
  */
 export class DockerConnector extends BaseConnector {
   constructor({
@@ -78,6 +189,8 @@ export class DockerConnector extends BaseConnector {
     pollIntervalMs = 15000,
     reconnectIntervalMs = 3000,
     maxReconnectDelayMs = 30000,
+    initialTail = 50,
+    checkpointFile = '',
     logger
   }) {
     super({ source: LOG_SOURCES.DOCKER, logger });
@@ -89,14 +202,77 @@ export class DockerConnector extends BaseConnector {
     this.pollIntervalMs = pollIntervalMs;
     this.reconnectIntervalMs = reconnectIntervalMs;
     this.maxReconnectDelayMs = maxReconnectDelayMs;
-    this.attached = new Map(); // containerId -> { stream, name }
+    this.initialTail = initialTail;
+    this.checkpointFile = checkpointFile;
+
+    this.attached = new Map(); // containerId -> { stream, name, shortId, serviceName }
+    this.containerCheckpoints = new Map(); // containerId -> { lastTimestampNs, seenKeys: Set }
     this.eventStream = null;
     this.pollTimer = null;
     this.reconnectTimer = null;
+    this.checkpointSaveTimer = null;
     this.stopped = false;
     this.onLogCallback = null;
     this.lastError = null;
     this.lastCollectionAt = null;
+
+    this.loadCheckpoint();
+  }
+
+  loadCheckpoint() {
+    if (!this.checkpointFile) return;
+    try {
+      if (!fs.existsSync(this.checkpointFile)) return;
+      const raw = JSON.parse(fs.readFileSync(this.checkpointFile, 'utf8'));
+      const containers = raw?.containers || {};
+      for (const [id, entry] of Object.entries(containers)) {
+        this.containerCheckpoints.set(id, {
+          lastTimestampNs: entry.lastTimestampNs || null,
+          seenKeys: new Set(Array.isArray(entry.recentKeys) ? entry.recentKeys : [])
+        });
+      }
+    } catch {
+      // Ignore corrupt Docker checkpoint file
+    }
+  }
+
+  saveCheckpointNow() {
+    if (!this.checkpointFile) return;
+    try {
+      fs.mkdirSync(path.dirname(this.checkpointFile), { recursive: true });
+      const containers = {};
+      for (const [id, state] of this.containerCheckpoints.entries()) {
+        containers[id] = {
+          lastTimestampNs: state.lastTimestampNs,
+          recentKeys: [...state.seenKeys].slice(-100)
+        };
+      }
+      fs.writeFileSync(
+        this.checkpointFile,
+        JSON.stringify({ containers, updatedAt: new Date().toISOString() }),
+        'utf8'
+      );
+    } catch (err) {
+      this.logger?.warn?.('Failed to persist Docker checkpoint', { message: err.message });
+    }
+  }
+
+  scheduleCheckpointSave() {
+    if (!this.checkpointFile || this.checkpointSaveTimer || this.stopped) return;
+    this.checkpointSaveTimer = setTimeout(() => {
+      this.checkpointSaveTimer = null;
+      this.saveCheckpointNow();
+    }, 1000);
+    this.checkpointSaveTimer.unref?.();
+  }
+
+  getOrCreateContainerState(containerId) {
+    let state = this.containerCheckpoints.get(containerId);
+    if (!state) {
+      state = { lastTimestampNs: null, seenKeys: new Set() };
+      this.containerCheckpoints.set(containerId, state);
+    }
+    return state;
   }
 
   async connect() {
@@ -110,7 +286,7 @@ export class DockerConnector extends BaseConnector {
       ]);
       this.connected = true;
       this.lastError = null;
-      this.logger.info('Connected to local Docker daemon', { socketPath: this.socketPath });
+      this.logger?.info?.('Connected to local Docker daemon', { socketPath: this.socketPath });
     } catch (err) {
       this.connected = false;
       this.lastError = err.message;
@@ -118,6 +294,63 @@ export class DockerConnector extends BaseConnector {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  emitContainerLine(info, containerName, serviceName, shortId, state, attachTsNs, attachSeenKeys, occurrenceMap, lineInfo) {
+    const parsed = parseDockerLogLine(lineInfo.line, lineInfo.stream);
+    if (!parsed.message) return;
+
+    const paddedTsNs = padIsoTimestampNs(parsed.rawTimestamp || parsed.timestamp);
+    const dedupBase = `${shortId}:${parsed.stream}:${paddedTsNs}:${parsed.message}`;
+
+    // Skip lines already collected prior to this attach boundary
+    if (attachTsNs && paddedTsNs) {
+      if (paddedTsNs < attachTsNs) return;
+      if (paddedTsNs === attachTsNs && attachSeenKeys.has(dedupBase)) return;
+    }
+
+    const occCount = occurrenceMap.get(dedupBase) || 0;
+    occurrenceMap.set(dedupBase, occCount + 1);
+    if (occurrenceMap.size > 500) {
+      const oldest = occurrenceMap.keys().next().value;
+      occurrenceMap.delete(oldest);
+    }
+
+    addBoundedKey(state.seenKeys, dedupBase, 400);
+    if (paddedTsNs && (!state.lastTimestampNs || paddedTsNs > state.lastTimestampNs)) {
+      state.lastTimestampNs = paddedTsNs;
+    }
+    this.scheduleCheckpointSave();
+
+    const eventId = createDeterministicEventId([
+      this.source,
+      info.Id,
+      parsed.stream,
+      parsed.rawTimestamp || parsed.timestamp,
+      parsed.message,
+      occCount
+    ]);
+
+    this.lastCollectionAt = new Date().toISOString();
+    this.onLogCallback?.({
+      eventId,
+      source: this.source,
+      service: serviceName,
+      containerId: shortId,
+      level: inferDockerLevel(parsed.message, parsed.stream),
+      message: parsed.message,
+      timestamp: parsed.timestamp,
+      metadata: {
+        containerName,
+        containerId: shortId,
+        fullContainerId: info.Id,
+        serviceName,
+        image: info.Image,
+        containerLabels: sanitizeContainerLabels(info.Labels),
+        stream: parsed.stream,
+        sourceTimestamp: parsed.rawTimestamp || parsed.timestamp
+      }
+    });
   }
 
   async attachContainer(info) {
@@ -128,57 +361,80 @@ export class DockerConnector extends BaseConnector {
     const serviceName = info.Labels?.['com.docker.compose.service'] || containerName;
     const shortId = info.Id.slice(0, 12);
 
-    try {
-      const stream = await container.logs({
-        follow: true,
-        stdout: true,
-        stderr: true,
-        tail: 20,
-        timestamps: true
-      });
+    const state = this.getOrCreateContainerState(info.Id);
+    const attachTsNs = state.lastTimestampNs;
+    const attachSeenKeys = new Set(state.seenKeys);
+    const occurrenceMap = new Map();
 
-      this.attached.set(info.Id, { stream, name: containerName });
+    const logOptions = {
+      follow: true,
+      stdout: true,
+      stderr: true,
+      timestamps: true
+    };
+    if (attachTsNs) {
+      const epochSec = Math.floor(new Date(attachTsNs).getTime() / 1000);
+      if (!Number.isNaN(epochSec)) {
+        logOptions.since = Math.max(0, epochSec - 1);
+      } else {
+        logOptions.tail = this.initialTail;
+      }
+    } else {
+      logOptions.tail = this.initialTail;
+    }
+
+    try {
+      const stream = await container.logs(logOptions);
+      const decoder = createContainerStreamDecoder();
+
+      this.attached.set(info.Id, { stream, name: containerName, shortId, serviceName });
 
       stream.on('data', (chunk) => {
-        const frames = demuxDockerFrames(chunk);
-        for (const frame of frames) {
-          const lines = frame.text.split(/\r?\n/).filter((l) => l.trim() !== '');
-          for (const line of lines) {
-            const parsed = parseDockerLogLine(line, frame.stream);
-            if (!parsed.message) continue;
-            this.lastCollectionAt = new Date().toISOString();
-            this.onLogCallback?.({
-              source: this.source,
-              service: serviceName,
-              containerId: shortId,
-              level: frame.stream === 'stderr' ? 'error' : undefined,
-              message: parsed.message,
-              timestamp: parsed.timestamp,
-              metadata: {
-                containerName,
-                image: info.Image,
-                containerLabels: sanitizeContainerLabels(info.Labels),
-                stream: parsed.stream
-              }
-            });
-          }
+        const lines = decoder.decodeChunk(chunk);
+        for (const lineInfo of lines) {
+          this.emitContainerLine(
+            info,
+            containerName,
+            serviceName,
+            shortId,
+            state,
+            attachTsNs,
+            attachSeenKeys,
+            occurrenceMap,
+            lineInfo
+          );
         }
       });
 
       stream.on('end', () => {
+        for (const lineInfo of decoder.flush()) {
+          this.emitContainerLine(
+            info,
+            containerName,
+            serviceName,
+            shortId,
+            state,
+            attachTsNs,
+            attachSeenKeys,
+            occurrenceMap,
+            lineInfo
+          );
+        }
         this.attached.delete(info.Id);
       });
 
       stream.on('error', (err) => {
         this.attached.delete(info.Id);
-        this.logger.warn('Docker container log stream error (isolated)', {
+        this.logger?.warn?.('Docker container log stream error (isolated)', {
           containerId: shortId,
+          containerName,
           message: err.message
         });
       });
     } catch (err) {
-      this.logger.warn('Failed to attach to container logs (isolated)', {
+      this.logger?.warn?.('Failed to attach to container logs (isolated)', {
         containerId: shortId,
+        containerName,
         message: err.message
       });
     }
@@ -193,6 +449,14 @@ export class DockerConnector extends BaseConnector {
 
   async discoverContainers() {
     const containers = await this.docker.listContainers({ filters: { status: ['running'] } });
+    const runningIds = new Set(containers.map((c) => c.Id));
+
+    for (const id of [...this.attached.keys()]) {
+      if (!runningIds.has(id)) {
+        this.detachContainer(id);
+      }
+    }
+
     for (const info of containers) {
       await this.attachContainer(info);
     }
@@ -213,7 +477,7 @@ export class DockerConnector extends BaseConnector {
         await this.watchEvents();
       } catch (err) {
         this.lastError = err.message;
-        this.logger.warn('Docker reconnect attempt failed; retrying', {
+        this.logger?.warn?.('Docker reconnect attempt failed; retrying', {
           attempt,
           message: err.message
         });
@@ -226,6 +490,7 @@ export class DockerConnector extends BaseConnector {
   async watchEvents() {
     if (this.stopped || typeof this.docker.getEvents !== 'function') return;
     try {
+      this.eventStream?.destroy?.();
       const stream = await this.docker.getEvents({
         filters: { type: ['container'], event: ['start', 'restart', 'stop', 'die', 'destroy'] }
       });
@@ -252,13 +517,21 @@ export class DockerConnector extends BaseConnector {
         }
       });
 
+      stream.on('end', () => {
+        if (this.stopped) return;
+        this.lastError = 'Docker event stream ended';
+        this.logger?.warn?.('Docker event stream ended; scheduling reconnect');
+        this.scheduleReconnect(1);
+      });
+
       stream.on('error', (err) => {
+        if (this.stopped) return;
         this.lastError = err.message;
-        this.logger.warn('Docker event stream disconnected', { message: err.message });
+        this.logger?.warn?.('Docker event stream disconnected', { message: err.message });
         this.scheduleReconnect(1);
       });
     } catch (err) {
-      this.logger.debug('Docker event stream unavailable; relying on discovery polling', {
+      this.logger?.debug?.('Docker event stream unavailable; relying on discovery polling', {
         message: err.message
       });
     }
@@ -268,30 +541,49 @@ export class DockerConnector extends BaseConnector {
     this.stopped = false;
     this.onLogCallback = onLog;
 
+    if (!this.pollTimer) {
+      this.pollTimer = setInterval(() => {
+        if (this.stopped) return;
+        const run = this.connected
+          ? this.discoverContainers()
+          : this.connect().then(() => Promise.all([this.discoverContainers(), this.watchEvents()]));
+
+        run.catch((err) => {
+          this.connected = false;
+          this.lastError = err.message;
+          this.scheduleReconnect(1);
+        });
+      }, this.pollIntervalMs);
+      this.pollTimer.unref?.();
+    }
+
     if (!this.connected) {
       await this.connect();
     }
 
     await this.discoverContainers();
     await this.watchEvents();
-
-    this.pollTimer = setInterval(() => {
-      this.discoverContainers().catch((err) => {
-        this.lastError = err.message;
-        this.scheduleReconnect(1);
-      });
-    }, this.pollIntervalMs);
-    this.pollTimer.unref?.();
   }
 
   async stop() {
     this.stopped = true;
-    if (this.pollTimer) clearInterval(this.pollTimer);
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.checkpointSaveTimer) {
+      clearTimeout(this.checkpointSaveTimer);
+      this.checkpointSaveTimer = null;
+    }
     this.eventStream?.destroy?.();
     for (const id of [...this.attached.keys()]) {
       this.detachContainer(id);
     }
+    this.saveCheckpointNow();
     await super.stop();
   }
 
@@ -300,6 +592,11 @@ export class DockerConnector extends BaseConnector {
       source: this.source,
       connected: this.connected,
       attachedContainers: this.attached.size,
+      containers: [...this.attached.values()].map((c) => ({
+        id: c.shortId,
+        name: c.name,
+        service: c.serviceName
+      })),
       lastCollectionAt: this.lastCollectionAt,
       lastError: this.lastError
     };

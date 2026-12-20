@@ -5,12 +5,17 @@ import { EVENT_LIMITS } from '../constants/events.js';
 import { PayloadTooLargeError, ValidationError } from '../errors/AppError.js';
 
 /**
- * Strip dangerous control characters from untrusted log text while preserving
- * printable characters, tabs, and newlines.
+ * Strip ANSI escape codes and dangerous control characters from untrusted log text
+ * while preserving printable characters, tabs, and newlines.
  */
 function sanitizeUntrustedText(text) {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  return String(text || '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
 }
 
 function isPlainObject(value) {
@@ -85,6 +90,13 @@ export function normalizeLogEvent(rawEvent) {
     );
   }
 
+  const rawContainerId =
+    typeof rawEvent.containerId === 'string' && rawEvent.containerId.trim() !== ''
+      ? rawEvent.containerId.trim()
+      : typeof metadata.containerId === 'string' && metadata.containerId.trim() !== ''
+        ? metadata.containerId.trim()
+        : null;
+
   const normalized = {
     eventId:
       typeof rawEvent.eventId === 'string' && rawEvent.eventId.trim() !== ''
@@ -102,7 +114,7 @@ export function normalizeLogEvent(rawEvent) {
     timestamp: normalizeTimestampUtc(rawEvent.timestamp),
     traceId: typeof rawEvent.traceId === 'string' && rawEvent.traceId.trim() !== '' ? rawEvent.traceId.trim() : null,
     requestId: typeof rawEvent.requestId === 'string' && rawEvent.requestId.trim() !== '' ? rawEvent.requestId.trim() : null,
-    containerId: typeof rawEvent.containerId === 'string' && rawEvent.containerId.trim() !== '' ? rawEvent.containerId.trim() : null,
+    containerId: rawContainerId,
     metadata,
     agentId: rawEvent.agentId.trim()
   };
@@ -136,4 +148,64 @@ export function validateLogBatch(events) {
   }
 
   return events.map((event) => normalizeLogEvent(event));
+}
+
+/**
+ * Extract normalized source-specific identification fields from a log event.
+ * Keeps backward compatibility with metadata-only historical records.
+ * @param {Record<string, unknown>} log
+ */
+export function extractLogSourceDetails(log = {}) {
+  const meta = isPlainObject(log.metadata) ? log.metadata : {};
+  const source = typeof log.source === 'string' ? log.source.trim().toLowerCase() : '';
+  const containerId = log.containerId || (typeof meta.containerId === 'string' ? meta.containerId : null) || null;
+  const containerName = typeof meta.containerName === 'string' && meta.containerName.trim() !== ''
+    ? meta.containerName.trim()
+    : null;
+  const deploymentId = typeof meta.deploymentId === 'string' && meta.deploymentId.trim() !== ''
+    ? meta.deploymentId.trim()
+    : null;
+  const deploymentStatus = typeof meta.deploymentStatus === 'string' && meta.deploymentStatus.trim() !== ''
+    ? meta.deploymentStatus.trim()
+    : null;
+  const projectName = typeof meta.projectName === 'string' && meta.projectName.trim() !== ''
+    ? meta.projectName.trim()
+    : null;
+  const serviceName = typeof meta.serviceName === 'string' && meta.serviceName.trim() !== ''
+    ? meta.serviceName.trim()
+    : typeof log.service === 'string' && log.service.trim() !== ''
+      ? log.service.trim()
+      : null;
+  const stream = typeof meta.stream === 'string' && meta.stream.trim() !== ''
+    ? meta.stream.trim()
+    : null;
+
+  return {
+    source,
+    containerId,
+    containerName,
+    deploymentId,
+    deploymentStatus,
+    projectName,
+    serviceName,
+    stream
+  };
+}
+
+/**
+ * Enrich a stored log event with top-level source identification fields for API and SSE consumers.
+ * @param {Record<string, unknown>} log
+ */
+export function presentLogEvent(log) {
+  if (!log || typeof log !== 'object') return log;
+  const details = extractLogSourceDetails(log);
+  return {
+    ...log,
+    containerId: details.containerId,
+    containerName: details.containerName,
+    deploymentId: details.deploymentId,
+    deploymentStatus: details.deploymentStatus,
+    projectName: details.projectName,
+    stream: details.stream
+  };
 }

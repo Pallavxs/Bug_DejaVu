@@ -179,6 +179,172 @@ describe('Phase 4: Frontend Dashboard & Live System Integration', () => {
     });
   });
 
+  it('supports backend source tabs (All Sources, Docker, Railway), rich source badges, and live SSE updates', async () => {
+    const requestedUrls = [];
+    const createdStreams = [];
+
+    class MockEventSource {
+      constructor(url) {
+        this.url = url;
+        this.listeners = new Map();
+        this.closed = false;
+        createdStreams.push(this);
+        queueMicrotask(() => {
+          this.emit('connected', { connectedAt: new Date().toISOString() });
+        });
+      }
+      addEventListener(name, cb) {
+        if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+        this.listeners.get(name).add(cb);
+      }
+      emit(name, payload) {
+        for (const cb of this.listeners.get(name) || []) {
+          cb({ data: JSON.stringify(payload) });
+        }
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+
+    const prevEventSource = globalThis.EventSource;
+    globalThis.EventSource = MockEventSource;
+
+    try {
+      const logsDataset = [
+        {
+          eventId: 'evt-doc-live-1',
+          projectId: 'p1',
+          source: 'docker',
+          service: 'thronet-server',
+          containerId: '09f35b21ed9c',
+          containerName: 'thronet-server',
+          stream: 'stdout',
+          level: 'warn',
+          message: 'Redis Cluster mode active',
+          timestamp: '2026-12-20T10:00:00.000Z',
+          metadata: { containerName: 'thronet-server', containerId: '09f35b21ed9c', stream: 'stdout' }
+        },
+        {
+          eventId: 'evt-rw-live-1',
+          projectId: 'p1',
+          source: 'railway',
+          service: 'terrific-youthfulness',
+          projectName: 'refreshing-alignment',
+          deploymentId: '5c99f442-b155',
+          deploymentStatus: 'SUCCESS',
+          level: 'error',
+          message: 'Railway socket timeout',
+          timestamp: '2026-12-20T10:01:00.000Z',
+          metadata: {
+            projectName: 'refreshing-alignment',
+            deploymentId: '5c99f442-b155',
+            deploymentStatus: 'SUCCESS'
+          }
+        }
+      ];
+
+      const fetchMock = createFetchMock({
+        'GET /v1/health': { body: { status: 'ok', subsystems: {} } },
+        'GET /v1/projects': { body: { projects: [{ projectId: 'p1', name: 'Core', environment: 'dev' }], count: 1 } },
+        'GET /v1/projects/p1/agents': {
+          body: {
+            agents: [
+              {
+                agentId: 'agent-1',
+                projectId: 'p1',
+                status: 'healthy',
+                connectors: ['docker', 'railway'],
+                connectorHealth: {
+                  docker: { connected: true, attachedContainers: 4 },
+                  railway: { connected: true, activeDeployment: { id: '5c99f442', status: 'SUCCESS' } }
+                },
+                updatedAt: new Date().toISOString()
+              }
+            ],
+            count: 1
+          }
+        },
+        'GET /v1/projects/p1/logs': (url) => {
+          requestedUrls.push(url);
+          const sp = new URL(url).searchParams;
+          const src = sp.get('source');
+          const filtered = src ? logsDataset.filter((l) => l.source === src) : logsDataset;
+          return {
+            body: {
+              logs: filtered,
+              count: filtered.length,
+              nextToken: null,
+              facets: {
+                countsBySource: { all: 2, docker: 1, railway: 1, cloudwatch: 0 },
+                sources: ['docker', 'railway'],
+                services: [
+                  { name: 'thronet-server', source: 'docker', count: 1 },
+                  { name: 'terrific-youthfulness', source: 'railway', count: 1 }
+                ],
+                containers: [{ containerId: '09f35b21ed9c', containerName: 'thronet-server', service: 'thronet-server', count: 1 }],
+                deployments: [{ deploymentId: '5c99f442-b155', service: 'terrific-youthfulness', count: 1 }]
+              }
+            }
+          };
+        }
+      });
+
+      renderApp(['/logs'], fetchMock);
+
+      await waitFor(() => {
+        assert.ok(screen.getByText('Redis Cluster mode active'));
+        assert.ok(screen.getByText('Railway socket timeout'));
+      });
+
+      // Verify distinct source badges and metadata rendered
+      assert.ok(screen.getByText('ID:09f35b21ed9c'));
+      assert.ok(screen.getByText('Deploy:5c99f442'));
+      assert.ok(screen.getByText('refreshing-alignment / terrific-youthfulness'));
+
+      // Switch to Docker tab -> triggers backend ?source=docker query and SSE stream
+      fireEvent.click(screen.getByRole('tab', { name: /Docker/i }));
+
+      await waitFor(() => {
+        assert.equal(screen.queryByText('Railway socket timeout'), null);
+        assert.ok(screen.getByText('Redis Cluster mode active'));
+      });
+      assert.ok(requestedUrls.some((u) => new URL(u).searchParams.get('source') === 'docker'));
+      assert.ok(createdStreams.some((s) => new URL(s.url).searchParams.get('source') === 'docker'));
+
+      // Push live SSE Docker log without page refresh
+      const activeStream = createdStreams[createdStreams.length - 1];
+      activeStream.emit('log', {
+        eventId: 'evt-doc-streamed-2',
+        projectId: 'p1',
+        source: 'docker',
+        service: 'redis-node-1',
+        containerId: '30f4ddddd0f1',
+        containerName: 'redis-node-1',
+        stream: 'stdout',
+        level: 'info',
+        message: 'AOF appendonly file opened',
+        timestamp: '2026-12-20T10:02:00.000Z',
+        metadata: { containerName: 'redis-node-1', containerId: '30f4ddddd0f1', stream: 'stdout' }
+      });
+
+      await waitFor(() => {
+        assert.ok(screen.getByText('AOF appendonly file opened'));
+      });
+
+      // Switch to Railway tab -> triggers backend ?source=railway query
+      fireEvent.click(screen.getByRole('tab', { name: /Railway/i }));
+
+      await waitFor(() => {
+        assert.equal(screen.queryByText('Redis Cluster mode active'), null);
+        assert.ok(screen.getByText('Railway socket timeout'));
+      });
+      assert.ok(requestedUrls.some((u) => new URL(u).searchParams.get('source') === 'railway'));
+    } finally {
+      globalThis.EventSource = prevEventSource;
+    }
+  });
+
   it('renders Incidents list, Incident detail, and AI analysis safely', async () => {
     const fetchMock = createFetchMock({
       'GET /v1/health': { body: { status: 'ok', subsystems: {} } },

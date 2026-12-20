@@ -21,6 +21,8 @@ export async function startAgent(env = process.env, deps = {}) {
           socketPath: config.dockerSocketPath,
           pollIntervalMs: config.dockerPollIntervalMs,
           reconnectIntervalMs: config.dockerReconnectIntervalMs,
+          initialTail: config.dockerInitialTail,
+          checkpointFile: config.dockerCheckpointFile,
           logger
         })
       );
@@ -44,31 +46,60 @@ export async function startAgent(env = process.env, deps = {}) {
     }
   }
 
-  const transport =
-    deps.transport ||
-    createBatchTransport({
-      backendUrl: config.backendUrl,
-      agentApiKey: config.agentApiKey,
-      batchSize: config.batchSize,
-      maxBufferSize: config.maxBufferSize,
-      flushIntervalMs: config.flushIntervalMs,
+  // Separate ingestion transport per source so backpressure or connection errors in one
+  // source never block, evict, or stop logs from another source.
+  const transportsBySource = new Map();
+  const uniqueTransports = new Set();
+
+  for (const connector of connectors) {
+    const sourceTransport =
+      deps.transport ||
+      createBatchTransport({
+        source: connector.source,
+        backendUrl: config.backendUrl,
+        agentApiKey: config.agentApiKey,
+        batchSize: config.batchSize,
+        maxBufferSize: config.maxBufferSize,
+        flushIntervalMs: config.flushIntervalMs,
+        logger
+      });
+    transportsBySource.set(connector.source, sourceTransport);
+    uniqueTransports.add(sourceTransport);
+  }
+
+  const primaryTransport = deps.transport || [...uniqueTransports][0] || null;
+  const heartbeat =
+    deps.heartbeat ||
+    createHeartbeatReporter({
+      config,
+      connectors,
+      transport: primaryTransport,
+      transportsBySource,
       logger
     });
 
-  const heartbeat =
-    deps.heartbeat ||
-    createHeartbeatReporter({ config, connectors, transport, logger });
-
-  transport.start();
+  for (const transport of uniqueTransports) {
+    transport.start();
+  }
 
   await Promise.allSettled(
     connectors.map(async (connector) => {
+      const sourceTransport = transportsBySource.get(connector.source);
+      const handleLog = (rawRecord) => {
+        try {
+          const normalized = normalizeAgentLog(rawRecord, config);
+          sourceTransport.enqueue(normalized);
+        } catch (err) {
+          logger.warn('Failed to normalize log record (isolated)', {
+            source: connector.source,
+            message: err.message
+          });
+        }
+      };
+
       try {
         await connector.connect();
-        await connector.start((rawRecord) => {
-          const normalized = normalizeAgentLog(rawRecord, config);
-          transport.enqueue(normalized);
-        });
+        await connector.start(handleLog);
       } catch (err) {
         logger.warn('Connector failed to start; agent continues with remaining connectors', {
           source: connector.source,
@@ -95,8 +126,8 @@ export async function startAgent(env = process.env, deps = {}) {
       clearInterval(keepAliveTimer);
     }
     heartbeat.stop();
-    await Promise.all(connectors.map((c) => c.stop()));
-    await transport.stop();
+    await Promise.allSettled(connectors.map((c) => c.stop()));
+    await Promise.allSettled([...uniqueTransports].map((t) => t.stop()));
   };
 
   if (deps.registerSignals !== false) {
@@ -110,7 +141,14 @@ export async function startAgent(env = process.env, deps = {}) {
     connectors: connectors.map((c) => c.source)
   });
 
-  return { config, connectors, transport, heartbeat, shutdown };
+  return {
+    config,
+    connectors,
+    transport: primaryTransport,
+    transportsBySource,
+    heartbeat,
+    shutdown
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

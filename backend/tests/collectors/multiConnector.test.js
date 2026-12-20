@@ -149,6 +149,12 @@ describe('Phase 8: Simultaneous Docker + Railway Connectors & Isolation', () => 
       assert.equal(heartbeats[0].connectorHealth.railway.connected, false);
       assert.equal(ingested.length, 1);
       assert.equal(ingested[0].source, 'docker');
+      assert.ok(agent.transportsBySource.get('docker'));
+      assert.ok(agent.transportsBySource.get('railway'));
+      assert.notEqual(
+        agent.transportsBySource.get('docker'),
+        agent.transportsBySource.get('railway')
+      );
     } finally {
       globalThis.fetch = origFetch;
     }

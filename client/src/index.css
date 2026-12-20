@@ -81,6 +81,19 @@
   --bdv-badge-neutral-text: #52525B;
   --bdv-badge-neutral-border: #E4E4E7;
 
+  /* Log Source Badges */
+  --bdv-source-docker-bg: #ECFEFF;
+  --bdv-source-docker-text: #0E7490;
+  --bdv-source-docker-border: #A5F3FC;
+
+  --bdv-source-railway-bg: #F5F3FF;
+  --bdv-source-railway-text: #6D28D9;
+  --bdv-source-railway-border: #DDD6FE;
+
+  --bdv-source-cloudwatch-bg: #FFFBEB;
+  --bdv-source-cloudwatch-text: #B45309;
+  --bdv-source-cloudwatch-border: #FDE68A;
+
   /* State Banners */
   --bdv-banner-error-bg: #FFF1F2;
   --bdv-banner-error-text: #881337;
@@ -183,6 +196,19 @@
   --bdv-badge-neutral-bg: #232630;
   --bdv-badge-neutral-text: #C2C6D1;
   --bdv-badge-neutral-border: #343846;
+
+  /* Log Source Badges */
+  --bdv-source-docker-bg: rgba(6, 182, 212, 0.14);
+  --bdv-source-docker-text: #67E8F9;
+  --bdv-source-docker-border: rgba(34, 211, 238, 0.34);
+
+  --bdv-source-railway-bg: rgba(168, 85, 247, 0.16);
+  --bdv-source-railway-text: #D8B4FE;
+  --bdv-source-railway-border: rgba(192, 132, 252, 0.34);
+
+  --bdv-source-cloudwatch-bg: rgba(245, 158, 11, 0.14);
+  --bdv-source-cloudwatch-text: #FCD34D;
+  --bdv-source-cloudwatch-border: rgba(251, 191, 36, 0.32);
 
   /* State Banners */
   --bdv-banner-error-bg: rgba(244, 63, 94, 0.12);

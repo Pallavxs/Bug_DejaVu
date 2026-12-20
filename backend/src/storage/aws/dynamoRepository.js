@@ -6,6 +6,7 @@ import {
   QueryCommand,
   UpdateCommand
 } from '@aws-sdk/lib-dynamodb';
+import { buildLogFacets, matchesLogFilters } from '../../shared/index.js';
 
 export function createDynamoMemoryState() {
   return {
@@ -185,16 +186,13 @@ export function createDynamoRepository({
 
     async queryProjectLogsPaginated(
       tableName,
-      { projectId, service, level, incidentId, from, to, limit = 50, nextToken = null } = {}
+      { projectId, source, service, container, level, incidentId, search, from, to, limit = 50, nextToken = null } = {}
     ) {
       if (!tableName) {
-        let filtered = memoryState.logs
-          .filter((l) => l.projectId === projectId)
-          .filter((l) => (!service ? true : l.service === service))
-          .filter((l) => (!level ? true : l.level === level))
-          .filter((l) => (!incidentId ? true : l.incidentId === incidentId))
-          .filter((l) => (!from ? true : l.timestamp >= from))
-          .filter((l) => (!to ? true : l.timestamp <= to))
+        const filtered = memoryState.logs
+          .filter((l) =>
+            matchesLogFilters(l, { projectId, source, service, container, level, incidentId, search, from, to })
+          )
           .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
 
         const offset = nextToken ? Number(Buffer.from(nextToken, 'base64url').toString('utf8')) || 0 : 0;
@@ -214,10 +212,29 @@ export function createDynamoRepository({
       const exprNames = {};
       const exprValues = {};
 
+      const normalizedSource = typeof source === 'string' ? source.trim().toLowerCase() : '';
+      if (normalizedSource && normalizedSource !== 'all') {
+        filterParts.push('#src = :src');
+        exprNames['#src'] = 'source';
+        exprValues[':src'] = normalizedSource;
+      }
+
       if (level) {
         filterParts.push('#lvl = :lvl');
         exprNames['#lvl'] = 'level';
-        exprValues[':lvl'] = level;
+        exprValues[':lvl'] = String(level).trim().toLowerCase();
+      }
+
+      if (container) {
+        filterParts.push('(contains(containerId, :cntr) OR contains(metadata.containerName, :cntr))');
+        exprValues[':cntr'] = String(container).trim();
+      }
+
+      if (search) {
+        filterParts.push('(contains(#msg, :search) OR contains(service, :search) OR contains(#srcAttr, :search) OR contains(containerId, :search))');
+        exprNames['#msg'] = 'message';
+        exprNames['#srcAttr'] = 'source';
+        exprValues[':search'] = String(search).trim();
       }
 
       let indexName;
@@ -287,6 +304,24 @@ export function createDynamoRepository({
           ? Buffer.from(JSON.stringify(res.LastEvaluatedKey), 'utf8').toString('base64url')
           : null
       };
+    },
+
+    async getProjectLogFacets(tableName, projectId, { source = '' } = {}) {
+      if (!tableName) {
+        const projectLogs = memoryState.logs.filter((l) => l.projectId === projectId);
+        return buildLogFacets(projectLogs, source);
+      }
+
+      const res = await client.send(
+        new QueryCommand({
+          TableName: tableName,
+          KeyConditionExpression: 'projectId = :pid',
+          ExpressionAttributeValues: { ':pid': projectId },
+          ScanIndexForward: false,
+          Limit: 500
+        })
+      );
+      return buildLogFacets(res.Items || [], source);
     },
 
     async putIncident(tableName, incident) {

@@ -136,4 +136,75 @@ describe('Part 2 & 5: RailwayConnector (GraphQL, Auth, Rate Limiting, Checkpoint
     await connector.stop();
     fs.rmSync(tmpCheckpoint, { force: true });
   });
+
+  it('preserves nanosecond timestamps without skipping same-millisecond logs and captures deployment status & projectName', async () => {
+    const tmpCheckpoint = path.join(os.tmpdir(), `btm-rw-ns-${Date.now()}.json`);
+    const sampleLogs = [
+      { timestamp: '2026-12-20T06:56:32.523686493Z', severity: 'info', message: 'First ns log' },
+      { timestamp: '2026-12-20T06:56:32.523694482Z', severity: 'info', message: 'Second ns log' }
+    ];
+
+    const mockFetch = async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.query.includes('VerifyProject')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              project: { id: 'rw-proj-1', name: 'refreshing-alignment' },
+              service: { id: 'rw-svc-1', name: 'terrific-youthfulness' }
+            }
+          })
+        };
+      }
+      if (body.query.includes('FetchDeploymentLogs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { deployments: { edges: [{ node: { id: 'dep-99', status: 'SUCCESS' } }] } }
+          })
+        };
+      }
+      if (body.query.includes('BuildLogs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              buildLogs: [{ timestamp: '2026-12-20T06:55:00.000000001Z', severity: 'info', message: 'Build succeeded' }]
+            }
+          })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { deploymentLogs: sampleLogs } })
+      };
+    };
+
+    const connector = new RailwayConnector({
+      apiToken: 'rw-token',
+      projectId: 'rw-proj-1',
+      serviceId: 'rw-svc-1',
+      pollIntervalMs: 60000,
+      checkpointFile: tmpCheckpoint,
+      fetchImpl: mockFetch,
+      logger
+    });
+
+    const collected = [];
+    await connector.start((raw) => collected.push(raw));
+
+    assert.equal(collected.length, 3);
+    assert.equal(collected[0].service, 'terrific-youthfulness');
+    assert.equal(collected[0].metadata.projectName, 'refreshing-alignment');
+    assert.equal(collected[0].metadata.deploymentStatus, 'SUCCESS');
+    assert.equal(collected[2].metadata.logType, 'build');
+
+    await connector.stop();
+    fs.rmSync(tmpCheckpoint, { force: true });
+  });
 });

@@ -13,6 +13,11 @@ import { buildQueryAgentsHandler } from '../handlers/queryAgentsHandler.js';
 import { buildAnalysisResultsHandler } from '../handlers/analysisResultsHandler.js';
 import { createAiJobPublisher } from '../core/queues/aiJobPublisher.js';
 import { createLogProcessor } from '../core/processors/logProcessor.js';
+import { createQueryService } from '../core/services/queryService.js';
+import { createLogStreamService } from '../core/services/logStreamService.js';
+import { createAuditLogger } from '../utils/auditLogger.js';
+import { extractUserContext } from '../api/middleware/userAuth.js';
+import { handleHandlerError } from '../api/middleware/errorHandler.js';
 import { jsonResponse } from '../api/httpResponse.js';
 
 const config = loadBackendConfig({
@@ -25,6 +30,7 @@ const config = loadBackendConfig({
 });
 
 const logger = createLogger(config.serviceName, config.logLevel);
+const auditLogger = createAuditLogger(logger);
 const storage = createStorageProvider(config);
 const dataRepository = storage.dataRepository;
 const evidenceRepository = storage.evidenceRepository;
@@ -34,12 +40,15 @@ const memoryAiQueue = [];
 const sqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryLogQueue });
 const aiSqsRepository = createSqsRepository({ region: config.awsRegion, memoryQueue: memoryAiQueue });
 const aiJobPublisher = createAiJobPublisher({ sqsRepository: aiSqsRepository, queueUrl: '' });
+const queryService = createQueryService({ dynamoRepository: dataRepository, config, auditLogger });
+const logStreamService = createLogStreamService({ queryService, config, logger });
 const logProcessor = createLogProcessor({
   config,
   dynamoRepository: dataRepository,
   s3Repository: evidenceRepository,
   aiJobPublisher,
-  logger
+  logger,
+  onLogStored: (storedLog) => logStreamService.publishLog(storedLog)
 });
 
 async function ensureLocalProject(projectId) {
@@ -139,23 +148,40 @@ async function drainLocalAiQueue() {
   }
 }
 
+let logDrainRunning = false;
+let logDrainPending = false;
 async function drainLocalLogQueue() {
   if (typeof dataRepository.claimPendingLocalJobs !== 'function') return;
-  const jobs = dataRepository.claimPendingLocalJobs('log_ingestion', 25);
-  for (const job of jobs) {
-    try {
-      const { batchItemFailures } = await logProcessor.processSqsEvent({
-        Records: [{ messageId: `sqlite-job-${job.id}`, body: JSON.stringify(job.payload) }]
-      });
-      if (batchItemFailures.length > 0) {
-        dataRepository.failLocalJob(job.id, 'Partial batch failure during log processing');
-      } else {
-        dataRepository.completeLocalJob(job.id);
+  if (logDrainRunning) {
+    logDrainPending = true;
+    return;
+  }
+  logDrainRunning = true;
+  try {
+    do {
+      logDrainPending = false;
+      while (true) {
+        const jobs = dataRepository.claimPendingLocalJobs('log_ingestion', 25);
+        if (jobs.length === 0) break;
+        for (const job of jobs) {
+          try {
+            const { batchItemFailures } = await logProcessor.processSqsEvent({
+              Records: [{ messageId: `sqlite-job-${job.id}`, body: JSON.stringify(job.payload) }]
+            });
+            if (batchItemFailures.length > 0) {
+              dataRepository.failLocalJob(job.id, 'Partial batch failure during log processing');
+            } else {
+              dataRepository.completeLocalJob(job.id);
+            }
+          } catch (err) {
+            dataRepository.failLocalJob(job.id, err.message);
+            logger.error('Local SQLite queue job failed', { jobId: job.id, message: err.message });
+          }
+        }
       }
-    } catch (err) {
-      dataRepository.failLocalJob(job.id, err.message);
-      logger.error('Local SQLite queue job failed', { jobId: job.id, message: err.message });
-    }
+    } while (logDrainPending);
+  } finally {
+    logDrainRunning = false;
   }
 
   if (memoryAiQueue.length > 0) {
@@ -185,9 +211,9 @@ const healthHandler = buildHealthHandler({ config, logger });
 const ingestLogsHandler = buildIngestLogsHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
 const ingestHeartbeatHandler = buildIngestHeartbeatHandler({ config, logger, sqsRepository, dynamoRepository: dataRepository });
 const projectsHandler = buildProjectsHandler({ config, logger, dynamoRepository: dataRepository });
-const queryLogsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository: dataRepository });
-const queryIncidentsHandler = buildQueryIncidentsHandler({ config, logger, dynamoRepository: dataRepository });
-const queryAgentsHandler = buildQueryAgentsHandler({ config, logger, dynamoRepository: dataRepository });
+const queryLogsHandler = buildQueryLogsHandler({ config, logger, dynamoRepository: dataRepository, queryService });
+const queryIncidentsHandler = buildQueryIncidentsHandler({ config, logger, dynamoRepository: dataRepository, queryService });
+const queryAgentsHandler = buildQueryAgentsHandler({ config, logger, dynamoRepository: dataRepository, queryService });
 const analysisResultsHandler = buildAnalysisResultsHandler({ config, logger, dynamoRepository: dataRepository });
 
 function readBody(req) {
@@ -220,7 +246,7 @@ const server = http.createServer(async (req, res) => {
     pathParameters: {}
   };
 
-  let result;
+  const projectLogsStreamMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/logs\/stream$/);
   const projectLogsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/logs$/);
   const projectIncidentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/incidents$/);
   const projectAgentsMatch = url.pathname.match(/^\/v1\/projects\/([^/]+)\/agents$/);
@@ -231,6 +257,24 @@ const server = http.createServer(async (req, res) => {
     /^\/v1\/internal\/incidents\/([^/]+)\/analysis-results$/
   );
 
+  if (req.method === 'GET' && projectLogsStreamMatch) {
+    try {
+      const userContext = extractUserContext(lambdaEvent, { requireUserAuth: config.requireUserAuth });
+      const projectId = decodeURIComponent(projectLogsStreamMatch[1]);
+      await logStreamService.handleStreamRequest(req, res, {
+        projectId,
+        query: queryStringParameters,
+        userContext
+      });
+    } catch (err) {
+      const errRes = handleHandlerError(err, logger);
+      res.writeHead(errRes.statusCode, errRes.headers);
+      res.end(errRes.body);
+    }
+    return;
+  }
+
+  let result;
   if (req.method === 'GET' && url.pathname === '/v1/health') {
     result = await healthHandler(lambdaEvent);
   } else if (req.method === 'POST' && url.pathname === '/v1/ingest/logs') {
@@ -259,6 +303,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const hbBody = JSON.parse(body || '{}');
         await ensureLocalProject(hbBody.projectId);
+        logStreamService.publishSourceStatus(hbBody);
       } catch {
         // Ignore parse error
       }
@@ -339,6 +384,7 @@ server.listen(config.port, () => {
 
 function shutdown() {
   logger.info('Shutting down local backend server');
+  logStreamService.closeAll();
   server.close(() => {
     storage.close();
     process.exit(0);

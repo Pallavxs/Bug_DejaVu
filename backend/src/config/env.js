@@ -148,6 +148,8 @@ export function loadCollectorConfig(env = process.env) {
     heartbeatIntervalMs: Number(env.BTM_HEARTBEAT_INTERVAL_MS || 30000),
     dockerPollIntervalMs: Number(env.DOCKER_POLL_INTERVAL_MS || 15000),
     dockerReconnectIntervalMs: Number(env.DOCKER_RECONNECT_INTERVAL_MS || 3000),
+    dockerInitialTail: Number(env.DOCKER_INITIAL_TAIL || 50),
+    dockerCheckpointFile: resolveRepoDataPath(env.DOCKER_CHECKPOINT_FILE, 'data/.docker-checkpoint.json'),
     enableDockerConnector: env.ENABLE_DOCKER_CONNECTOR !== 'false',
     dockerSocketPath: env.DOCKER_SOCKET_PATH || defaultDockerSocketPath(),
     enableRailwayConnector: env.ENABLE_RAILWAY_CONNECTOR === 'true',
